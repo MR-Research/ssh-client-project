@@ -31,6 +31,7 @@ ssh-client-project/
 ├── .devcontainer/         # Dev container configuration
 ├── .env.example           # Example environment variables
 ├── .gitignore             # Git ignore rules (servers.json)
+├── LICENSE                # GNU General Public License v3 (full text)
 ├── README.md
 ├── __tests/
 │   └── ssh-integration.test.js
@@ -394,6 +395,78 @@ npm start
 ```
 
 The server will start on port 3000 (or the port specified in `PORT` environment variable).
+
+## License
+
+### Project License — GNU General Public License v3 (GPLv3)
+
+This project is open source and licensed under the **GNU General Public License v3.0 only** — the full license text is provided in [`LICENSE`](LICENSE).
+
+> Copyright (C) 2026 David Cantú
+>
+> This program is free software: you can redistribute it and/or modify it
+> under the terms of the GNU General Public License as published by the
+> Free Software Foundation, either version 3 of the License.
+>
+> This program is distributed in the hope that it will be useful,
+> but WITHOUT ANY WARRANTY; without even the implied warranty of
+> MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+> GNU General Public License for more details.
+>
+> You should have received a copy of the GNU General Public License
+> along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+**Copyleft ("viral") terms:** the GPLv3 is a strong copyleft license. Any
+derivative work of this project — and any distribution of this project or of
+a work that combines, links, or bundles with it — must itself be licensed
+under the GPLv3 (or a later version, where the additional permissions apply),
+and the complete corresponding source code must be provided with it. The
+four freedoms (run, study, share, improve) apply, and the program comes
+without warranty of any kind.
+
+### Node.js Dependency Licenses
+
+All npm dependencies installed under `node_modules/` retain their own
+licenses. Direct dependencies:
+
+| Package | Locked version | License |
+| --- | --- | --- |
+| `express` | 5.3.0 | MIT |
+| `ssh2` | 1.17.0 | MIT |
+| `dotenv` | 18.0.10 | BSD-2-Clause |
+| `jest` (dev) | 30.5.2 | MIT |
+| `babel-jest` (dev) | 30.5.2 | MIT |
+| `ts-jest` (dev) | 29.4.15 | MIT |
+| `@types/jest` (dev) | 30.0.0 | MIT |
+
+Full transitive dependency tree (338 installed packages):
+
+| License | Packages |
+| --- | --- |
+| MIT | 284 |
+| ISC | 26 |
+| BSD-3-Clause | 12 |
+| BlueOak-1.0.0 | 6 (`glob`, `jackspeak`, `minimatch`, `minipass`, `package-json-from-dist`, `path-scurry`) |
+| Apache-2.0 | 4 (`baseline-browser-mapping`, `detect-libc`, `human-signals`, `typescript`) |
+| BSD-2-Clause | 3 (`dotenv`, `esprima`, `uglify-js`) |
+| CC-BY-4.0 | 1 (`caniuse-lite`) |
+| Unlicense | 1 (`tweetnacl`) |
+| MIT OR CC0-1.0 | 1 (`type-fest`) |
+
+All of these licenses are compatible with GPLv3: MIT, ISC, the BSD family,
+BlueOak-1.0.0 and Unlicense are permissive licenses, and GPLv3 explicitly
+permits combining with Apache-2.0. Two notes:
+
+- `caniuse-lite` (CC-BY-4.0) is a **data-only** package (browser
+  compatibility tables) used exclusively by the build/test toolchain
+  (`browserslist`/`babel`), not part of the runtime server code. If you
+  redistribute a bundled build that includes it, the CC-BY attribution
+  requirement applies to that data file.
+- `type-fest` is dual-licensed `(MIT OR CC0-1.0)` — the MIT branch is
+  GPLv3-compatible.
+
+Dependency licenses apply to the dependencies in their own right; the
+GPLv3 license above applies to this project's code.
 
 ---
 
