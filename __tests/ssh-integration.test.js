@@ -10,6 +10,7 @@
  *   - TEST_SSH_USER  (default: from .env)
  *   - TEST_SSH_PASSWORD (default: from .env)
  *   - TEST_SSH_COMMAND (default: from .env)
+ *   - TEST_SSH_PLATFORM (default: windows)
  * 
  * To use a different test server, set these before running:
  *   export TEST_SSH_HOST=your_host
@@ -24,11 +25,15 @@
 const { Client } = require('ssh2');
 const fs = require('fs');
 const path = require('path');
+const { execFile } = require('child_process');
 
 // Load .env if present (same as index.js does)
 require('dotenv').config();
 
-// Configuration: prefer TEST_* env vars for flexibility, fall back to .env
+// ── Root of the project repo (goes up from __tests__) ──────────────────
+const PROJECT_ROOT = path.join(__dirname, '..');
+
+// ── SSH config ──────────────────────────────────────────────────────────
 const TEST_CONFIG = {
   host: process.env.TEST_SSH_HOST || null,
   port: parseInt(process.env.TEST_SSH_PORT) || 22,
@@ -40,19 +45,20 @@ const TEST_CONFIG = {
 /**
  * Check if we have the minimum credentials to attempt a connection
  */
-const hasCredentials = 
-  TEST_CONFIG.host && 
-  TEST_CONFIG.user && 
+const hasCredentials =
+  TEST_CONFIG.host &&
+  TEST_CONFIG.user &&
   TEST_CONFIG.password;
 
 /**
- * Custom jest matcher to skip tests if no credentials
+ * File-level setup. Individual tests self-guard on `hasCredentials` and
+ * `TEST_SSH_PLATFORM`, so the whole file stays runnable without credentials
+ * (jest has no `jest.skip()` — calling it here would abort the entire suite).
  */
 beforeAll((done) => {
   if (!hasCredentials) {
-    console.log('⚠️  No SSH credentials provided - skipping integration tests');
+    console.log('⚠️  No SSH credentials provided - real-SSH tests will skip');
     console.log('   Set TEST_SSH_HOST, TEST_SSH_USER, TEST_SSH_PASSWORD to test against a server');
-    jest.skip();
     return done();
   }
 
@@ -80,6 +86,9 @@ afterAll((done) => {
   done();
 });
 
+// ────────────────────────────────────────────────────────────────────────
+// Original tests
+// ────────────────────────────────────────────────────────────────────────
 describe('SSH Client - Integration Tests (Real Server)', () => {
   test('should connect to SSH server successfully', (done) => {
     if (!hasCredentials) {
@@ -155,4 +164,510 @@ describe('SSH Client - Integration Tests (Real Server)', () => {
     console.log(`✅ Command configuration valid: "${TEST_CONFIG.command}"`);
     done();
   });
+});
+
+// ────────────────────────────────────────────────────────────────────────
+// New tests for bash-script-support feature
+// ────────────────────────────────────────────────────────────────────────
+
+// ──  a) Script structure (new layout) ────────────────────────────────────
+describe('Script structure (new layout)', () => {
+  test('scripts/ps1/get_server_stats.ps1 exists and is non-empty', () => {
+    const ps1Path = path.join(PROJECT_ROOT, 'scripts', 'ps1', 'get_server_stats.ps1');
+    expect(fs.existsSync(ps1Path)).toBe(true);
+    const content = fs.readFileSync(ps1Path, 'utf8');
+    expect(content.length).toBeGreaterThan(0);
+  });
+
+  test('scripts/bash/get_server_stats.sh exists and is non-empty', () => {
+    const bashPath = path.join(PROJECT_ROOT, 'scripts', 'bash', 'get_server_stats.sh');
+    expect(fs.existsSync(bashPath)).toBe(true);
+    const content = fs.readFileSync(bashPath, 'utf8');
+    expect(content.length).toBeGreaterThan(0);
+  });
+
+  test('the old flat location scripts/get_server_stats.ps1 is gone', () => {
+    const oldPath = path.join(PROJECT_ROOT, 'scripts', 'get_server_stats.ps1');
+    expect(fs.existsSync(oldPath)).toBe(false);
+  });
+
+  test('mock_data/ps1/get_server_stats.json exists and parses cleanly', () => {
+    const mockPath = path.join(PROJECT_ROOT, 'mock_data', 'ps1', 'get_server_stats.json');
+    expect(fs.existsSync(mockPath)).toBe(true);
+    const content = fs.readFileSync(mockPath, 'utf8');
+    const parsed = JSON.parse(content);
+    expect(parsed).toBeDefined();
+    expect(typeof parsed).toBe('object');
+  });
+
+  test('mock_data/bash/get_server_stats.json exists and parses cleanly', () => {
+    const mockPath = path.join(PROJECT_ROOT, 'mock_data', 'bash', 'get_server_stats.json');
+    expect(fs.existsSync(mockPath)).toBe(true);
+    const content = fs.readFileSync(mockPath, 'utf8');
+    const parsed = JSON.parse(content);
+    expect(parsed).toBeDefined();
+    expect(typeof parsed).toBe('object');
+  });
+});
+
+// ──  b) Mock data convention ─────────────────────────────────────────────
+describe('Mock data convention', () => {
+  const EXPECTED_KEYS = [
+    'CPU Usage (%)',
+    'RAM Total (GB)',
+    'RAM Used (GB)',
+    'RAM Free (GB)',
+    'RAM Usage (%)',
+    'System Uptime',
+  ];
+
+  let bashMock;
+  let ps1Mock;
+
+  beforeAll(() => {
+    const bashPath = path.join(PROJECT_ROOT, 'mock_data', 'bash', 'get_server_stats.json');
+    const ps1Path = path.join(PROJECT_ROOT, 'mock_data', 'ps1', 'get_server_stats.json');
+    bashMock = JSON.parse(fs.readFileSync(bashPath, 'utf8'));
+    ps1Mock = JSON.parse(fs.readFileSync(ps1Path, 'utf8'));
+  });
+
+  test('both mock files have IDENTICAL key sets (sorted compare)', () => {
+    const bashKeys = Object.keys(bashMock).sort();
+    const ps1Keys = Object.keys(ps1Mock).sort();
+    expect(bashKeys).toEqual(ps1Keys);
+  });
+
+  test('mock keys equal the contract list', () => {
+    const bashKeys = Object.keys(bashMock).sort();
+    const expected = [...EXPECTED_KEYS].sort();
+    expect(bashKeys).toEqual(expected);
+  });
+
+  // Type checks on bash mock
+  test('bash: CPU Usage (%) is string matching "N.NN %"', () => {
+    expect(typeof bashMock['CPU Usage (%)']).toBe('string');
+    expect(bashMock['CPU Usage (%)']).toMatch(/^\d+(\.\d+)? %$/);
+  });
+
+  test('bash: RAM Total (GB) is number', () => {
+    expect(typeof bashMock['RAM Total (GB)']).toBe('number');
+  });
+
+  test('bash: RAM Used (GB) is number', () => {
+    expect(typeof bashMock['RAM Used (GB)']).toBe('number');
+  });
+
+  test('bash: RAM Free (GB) is number', () => {
+    expect(typeof bashMock['RAM Free (GB)']).toBe('number');
+  });
+
+  test('bash: RAM Usage (%) is string matching "N.NN %"', () => {
+    expect(typeof bashMock['RAM Usage (%)']).toBe('string');
+    expect(bashMock['RAM Usage (%)']).toMatch(/^\d+(\.\d+)? %$/);
+  });
+
+  test('bash: System Uptime matches "N Days, N Hours, N Minutes"', () => {
+    expect(typeof bashMock['System Uptime']).toBe('string');
+    expect(bashMock['System Uptime']).toMatch(/\d+ Days, \d+ Hours, \d+ Minutes/);
+  });
+
+  // Type checks on ps1 mock
+  test('ps1: CPU Usage (%) is string matching "N.NN %"', () => {
+    expect(typeof ps1Mock['CPU Usage (%)']).toBe('string');
+    expect(ps1Mock['CPU Usage (%)']).toMatch(/^\d+(\.\d+)? %$/);
+  });
+
+  test('ps1: RAM Total (GB) is number', () => {
+    expect(typeof ps1Mock['RAM Total (GB)']).toBe('number');
+  });
+
+  test('ps1: RAM Used (GB) is number', () => {
+    expect(typeof ps1Mock['RAM Used (GB)']).toBe('number');
+  });
+
+  test('ps1: RAM Free (GB) is number', () => {
+    expect(typeof ps1Mock['RAM Free (GB)']).toBe('number');
+  });
+
+  test('ps1: RAM Usage (%) is string matching "N.NN %"', () => {
+    expect(typeof ps1Mock['RAM Usage (%)']).toBe('string');
+    expect(ps1Mock['RAM Usage (%)']).toMatch(/^\d+(\.\d+)? %$/);
+  });
+
+  test('ps1: System Uptime matches "N Days, N Hours, N Minutes"', () => {
+    expect(typeof ps1Mock['System Uptime']).toBe('string');
+    expect(ps1Mock['System Uptime']).toMatch(/\d+ Days, \d+ Hours, \d+ Minutes/);
+  });
+
+  // Sanity: RAM Used + RAM Free ≈ RAM Total (within 0.05)
+  test('bash: RAM Used + RAM Free ≈ RAM Total (within 0.05)', () => {
+    const diff = Math.abs(
+      bashMock['RAM Used (GB)'] + bashMock['RAM Free (GB)'] - bashMock['RAM Total (GB)']
+    );
+    expect(diff).toBeLessThanOrEqual(0.05);
+  });
+
+  test('ps1: RAM Used + RAM Free ≈ RAM Total (within 0.05)', () => {
+    const diff = Math.abs(
+      ps1Mock['RAM Used (GB)'] + ps1Mock['RAM Free (GB)'] - ps1Mock['RAM Total (GB)']
+    );
+    expect(diff).toBeLessThanOrEqual(0.05);
+  });
+});
+
+// ──  c) Bash script local execution (Linux dev host) ─────────────────────
+describe('Bash script local execution (Linux dev host)', () => {
+  test('skip on Windows hosts', () => {
+    if (process.platform === 'win32') {
+      console.log('⚠️  Running on Windows - skipping bash script local execution');
+      expect(true).toBe(true);
+      return;
+    }
+    // Fall through to actual test on Linux
+  });
+
+  if (process.platform !== 'win32') {
+    test('execute get_server_stats.sh and validate output', (done) => {
+      const scriptPath = path.join(PROJECT_ROOT, 'scripts', 'bash', 'get_server_stats.sh');
+
+      execFile(
+        'bash',
+        [scriptPath],
+        { timeout: 30000 },
+        (error, stdout, stderr) => {
+          // Validate exit code
+          expect(error).toBeNull();
+          expect(error).toBe(null);
+          if (error) {
+            console.error('❌ Script execution failed:', error.message);
+            console.error('stderr:', stderr);
+            done(error);
+            return;
+          }
+
+          // Validate exit code via error null check (execFile only sets error on non-zero)
+          expect(stdout.length).toBeGreaterThan(0);
+
+          // JSON.parse stdout
+          const output = JSON.parse(stdout.trim());
+          expect(typeof output).toBe('object');
+
+          // Keys must exactly equal the mock keys
+          const mockPath = path.join(PROJECT_ROOT, 'mock_data', 'bash', 'get_server_stats.json');
+          const mockData = JSON.parse(fs.readFileSync(mockPath, 'utf8'));
+          const liveKeys = Object.keys(output).sort();
+          const expectedKeys = Object.keys(mockData).sort();
+          expect(liveKeys).toEqual(expectedKeys);
+
+          // Type checks on live output (assert shapes, NOT specific values)
+          // CPU Usage (%) - string matching pattern
+          expect(typeof output['CPU Usage (%)']).toBe('string');
+          expect(output['CPU Usage (%)']).toMatch(/^\d+(\.\d+)? %$/);
+
+          // RAM values - numbers
+          expect(typeof output['RAM Total (GB)']).toBe('number');
+          expect(typeof output['RAM Used (GB)']).toBe('number');
+          expect(typeof output['RAM Free (GB)']).toBe('number');
+
+          // RAM Usage (%) - string
+          expect(typeof output['RAM Usage (%)']).toBe('string');
+          expect(output['RAM Usage (%)']).toMatch(/^\d+(\.\d+)? %$/);
+
+          // System Uptime - string pattern
+          expect(typeof output['System Uptime']).toBe('string');
+          expect(output['System Uptime']).toMatch(/\d+ Days, \d+ Hours, \d+ Minutes/);
+
+          console.log('✅ Bash script output matches contract keys and types');
+          console.log('   Live output:', output);
+          done();
+        }
+      );
+    }, 30000);
+  }
+});
+
+// ──  d) Platform command resolution (lib/scripts.js) ─────────────────────
+describe('Platform command resolution (lib/scripts.js)', () => {
+  const scripts = require(path.join(PROJECT_ROOT, 'lib', 'scripts.js'));
+  const commandsConfig = require(path.join(PROJECT_ROOT, 'commands.json'));
+
+  test('buildCommandList produces entries with both windows and linux non-null for get_server_stats', () => {
+    const commandList = scripts.buildCommandList(commandsConfig);
+    const entry = commandList.find((e) => e.name === 'get_server_stats');
+    expect(entry).toBeDefined();
+    expect(entry.windows).toBeDefined();
+    expect(entry.linux).toBeDefined();
+    expect(typeof entry.windows).toBe('string');
+    expect(entry.windows.length).toBeGreaterThan(0);
+    expect(typeof entry.linux).toBe('string');
+    expect(entry.linux.length).toBeGreaterThan(0);
+  });
+
+  test('windows content ends with "| ConvertTo-Json" (require_converttojson is true)', () => {
+    const commandList = scripts.buildCommandList(commandsConfig);
+    const entry = commandList.find((e) => e.name === 'get_server_stats');
+    expect(entry.windows).toContain(' | ConvertTo-Json');
+  });
+
+  test('windows content is ps1 file content (ConvertTo-Json appended only if missing)', () => {
+    const commandList = scripts.buildCommandList(commandsConfig);
+    const entry = commandList.find((e) => e.name === 'get_server_stats');
+    const ps1Path = path.join(PROJECT_ROOT, 'scripts', 'ps1', 'get_server_stats.ps1');
+    const ps1Content = fs.readFileSync(ps1Path, 'utf8');
+    // Per contract: ' | ConvertTo-Json' is appended only when the content does not
+    // already include ConvertTo-Json (this ps1 file ends with it, so it is used as-is).
+    const expected = ps1Content.includes('ConvertTo-Json')
+      ? ps1Content
+      : ps1Content + ' | ConvertTo-Json';
+    expect(entry.windows).toEqual(expected);
+  });
+
+  test('linux content equals bash file content (unmodified)', () => {
+    const commandList = scripts.buildCommandList(commandsConfig);
+    const entry = commandList.find((e) => e.name === 'get_server_stats');
+    const bashPath = path.join(PROJECT_ROOT, 'scripts', 'bash', 'get_server_stats.sh');
+    const bashContent = fs.readFileSync(bashPath, 'utf8');
+    expect(entry.linux).toEqual(bashContent);
+  });
+
+  test('getCommandList("all") returns full array', () => {
+    const commandList = scripts.buildCommandList(commandsConfig);
+    const result = scripts.getCommandList('all', commandList);
+    expect(Array.isArray(result)).toBe(true);
+    expect(result.length).toBe(commandList.length);
+    expect(result).toEqual(commandList);
+  });
+
+  test('getCommandList("get_server_stats") returns exactly 1 entry', () => {
+    const commandList = scripts.buildCommandList(commandsConfig);
+    const result = scripts.getCommandList('get_server_stats', commandList);
+    expect(Array.isArray(result)).toBe(true);
+    expect(result.length).toBe(1);
+    expect(result[0].name).toBe('get_server_stats');
+  });
+
+  test('getCommandList("definitely_unknown_cmd") returns fallback entry', () => {
+    const commandList = scripts.buildCommandList(commandsConfig);
+    const result = scripts.getCommandList('definitely_unknown_cmd', commandList);
+    expect(Array.isArray(result)).toBe(true);
+    expect(result.length).toBe(1);
+    expect(result[0].name).toBe('definitely_unknown_cmd');
+    expect(result[0].windows).toBe('definitely_unknown_cmd');
+    expect(result[0].linux).toBe(null);
+  });
+
+  test('resolveCommandForServer prefers platform-specific command', () => {
+    const commandList = scripts.buildCommandList(commandsConfig);
+    const entry = commandList.find((e) => e.name === 'get_server_stats');
+
+    // Linux server → linux content
+    expect(scripts.resolveCommandForServer(entry, { platform: 'linux' })).toBe(entry.linux);
+
+    // Windows server → windows content
+    expect(scripts.resolveCommandForServer(entry, { platform: 'windows' })).toBe(entry.windows);
+
+    // No platform specified → defaults to windows
+    expect(scripts.resolveCommandForServer(entry, {})).toBe(entry.windows);
+  });
+
+  test('resolveCommandForServer falls back to entry.name when both are null', () => {
+    const fallbackEntry = { name: 'rawcmd', windows: null, linux: null };
+    // Even with linux platform, both are null so falls back to name
+    expect(scripts.resolveCommandForServer(fallbackEntry, { platform: 'linux' })).toBe('rawcmd');
+  });
+
+  test('listCommandNames returns ["get_server_stats"]', () => {
+    const commandList = scripts.buildCommandList(commandsConfig);
+    const names = scripts.listCommandNames(commandList);
+    expect(names).toEqual(['get_server_stats']);
+  });
+});
+
+// ──  e) Real SSH execution - PowerShell flow (windows) ───────────────────
+describe('Real SSH execution - PowerShell flow (windows)', () => {
+  const scripts = require(path.join(PROJECT_ROOT, 'lib', 'scripts.js'));
+  const commandsConfig = require(path.join(PROJECT_ROOT, 'commands.json'));
+  const TEST_SSH_PLATFORM = process.env.TEST_SSH_PLATFORM || 'windows';
+
+  test('connect and execute PowerShell script on Windows server', (done) => {
+    // Only run when credentials present AND platform is windows
+    if (!hasCredentials) {
+      console.log('Skipping: No SSH credentials provided');
+      return done();
+    }
+    if (TEST_SSH_PLATFORM !== 'windows') {
+      console.log(`Skipping: TEST_SSH_PLATFORM is "${TEST_SSH_PLATFORM}", expected "windows"`);
+      return done();
+    }
+
+    const client = new Client();
+
+    // Build command list and resolve windows command
+    const commandList = scripts.buildCommandList(commandsConfig);
+    const getServerStatsEntry = scripts.getCommandList('get_server_stats', commandList)[0];
+    const resolvedCommand = scripts.resolveCommandForServer(getServerStatsEntry, {
+      platform: 'windows',
+    });
+
+    console.log(`Resolved windows command length: ${resolvedCommand.length} chars`);
+
+    client.on('ready', () => {
+      console.log('✅ SSH connected for PowerShell flow test');
+      const channel = client.exec(resolvedCommand, (err, stream) => {
+        if (err) {
+          console.error('❌ exec failed:', err.message);
+          client.end();
+          done(err);
+          return;
+        }
+
+        let output = '';
+        stream.on('data', (data) => {
+          output += data.toString();
+        });
+
+        stream.stderr.on('data', (data) => {
+          console.error('stderr:', data.toString());
+        });
+
+        stream.on('close', (code) => {
+          console.log(`Stream closed with code ${code}`);
+          try {
+            const parsed = JSON.parse(output.trim());
+            expect(typeof parsed).toBe('object');
+
+            // Verify the parsed object has the contract keys
+            const EXPECTED_KEYS = [
+              'CPU Usage (%)',
+              'RAM Total (GB)',
+              'RAM Used (GB)',
+              'RAM Free (GB)',
+              'RAM Usage (%)',
+              'System Uptime',
+            ];
+            EXPECTED_KEYS.forEach((key) => {
+              expect(parsed).toHaveProperty(key);
+            });
+
+            console.log('✅ PowerShell output parsed successfully with contract keys');
+            console.log('   Parsed:', parsed);
+          } catch (e) {
+            console.error('❌ Failed to parse SSH output as JSON:', e.message);
+            console.error('   Output:', output);
+            done(new Error('Failed to parse server output as JSON: ' + e.message));
+            client.end();
+            return;
+          }
+          client.end();
+          done();
+        });
+      });
+    });
+
+    client.on('error', (err) => {
+      console.error('❌ SSH connection error:', err.message);
+      client.end();
+      done(err);
+    });
+
+    client.connect({
+      host: TEST_CONFIG.host,
+      port: TEST_CONFIG.port,
+      user: TEST_CONFIG.user,
+      password: TEST_CONFIG.password,
+    });
+  }, 60000);
+});
+
+// ──  f) Real SSH execution - bash flow (linux) ──────────────────────────
+describe('Real SSH execution - bash flow (linux)', () => {
+  const scripts = require(path.join(PROJECT_ROOT, 'lib', 'scripts.js'));
+  const commandsConfig = require(path.join(PROJECT_ROOT, 'commands.json'));
+  const TEST_SSH_PLATFORM = process.env.TEST_SSH_PLATFORM || 'windows';
+
+  test('connect and execute bash script on Linux server', (done) => {
+    // Only run when credentials present AND platform is linux
+    if (!hasCredentials) {
+      console.log('Skipping: No SSH credentials provided');
+      return done();
+    }
+    if (TEST_SSH_PLATFORM !== 'linux') {
+      console.log(`Skipping: TEST_SSH_PLATFORM is "${TEST_SSH_PLATFORM}", expected "linux"`);
+      return done();
+    }
+
+    // Load mock keys for comparison
+    const mockPath = path.join(PROJECT_ROOT, 'mock_data', 'bash', 'get_server_stats.json');
+    const mockData = JSON.parse(fs.readFileSync(mockPath, 'utf8'));
+    const expectedKeys = Object.keys(mockData);
+
+    const client = new Client();
+
+    // Build command list and resolve linux command
+    const commandList = scripts.buildCommandList(commandsConfig);
+    const getServerStatsEntry = scripts.getCommandList('get_server_stats', commandList)[0];
+    const resolvedCommand = scripts.resolveCommandForServer(getServerStatsEntry, {
+      platform: 'linux',
+    });
+
+    console.log(`Resolved linux command length: ${resolvedCommand.length} chars`);
+
+    client.on('ready', () => {
+      console.log('✅ SSH connected for bash flow test');
+      const channel = client.exec(resolvedCommand, (err, stream) => {
+        if (err) {
+          console.error('❌ exec failed:', err.message);
+          client.end();
+          done(err);
+          return;
+        }
+
+        let output = '';
+        stream.on('data', (data) => {
+          output += data.toString();
+        });
+
+        stream.stderr.on('data', (data) => {
+          console.error('stderr:', data.toString());
+        });
+
+        stream.on('close', (code) => {
+          console.log(`Stream closed with code ${code}`);
+          try {
+            const parsed = JSON.parse(output.trim());
+            expect(typeof parsed).toBe('object');
+
+            // Assert parsed keys equal the mock_data/bash keys
+            const liveKeys = Object.keys(parsed).sort();
+            const expectedSorted = [...expectedKeys].sort();
+            expect(liveKeys).toEqual(expectedSorted);
+
+            console.log('✅ Bash output parsed successfully with matching keys');
+            console.log('   Parsed:', parsed);
+          } catch (e) {
+            console.error('❌ Failed to parse SSH output as JSON:', e.message);
+            console.error('   Output:', output);
+            done(new Error('Failed to parse server output as JSON: ' + e.message));
+            client.end();
+            return;
+          }
+          client.end();
+          done();
+        });
+      });
+    });
+
+    client.on('error', (err) => {
+      console.error('❌ SSH connection error:', err.message);
+      client.end();
+      done(err);
+    });
+
+    client.connect({
+      host: TEST_CONFIG.host,
+      port: TEST_CONFIG.port,
+      user: TEST_CONFIG.user,
+      password: TEST_CONFIG.password,
+    });
+  }, 60000);
 });

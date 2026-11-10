@@ -1,83 +1,127 @@
-# SSH Server Health ps1
+# SSH Server Health — PowerShell & Bash
 
-**SSH Server Health ps1** is a Node.js-based SSH client that connects to Windows SSH servers, executes PowerShell scripts (.ps1) to gather server health information, and returns the results as JSON.
+**SSH Server Health** is a Node.js/Express SSH client that connects to Windows and Linux SSH servers, executes platform-appropriate scripts (.ps1 on Windows, .sh on Linux) to gather server health information, and returns the results as NDJSON with JSON-parsed responses.
 
 ## Project Overview
 
-This project provides a REST API for executing PowerShell commands on remote Windows servers via SSH. It is designed to gather server health metrics including:
+This project provides a REST API for executing scripts on remote servers via SSH. It supports both Windows (PowerShell) and Linux (Bash) servers, gathering server health metrics including:
 
-- Running processes (specifically MATLAB/web applications)
 - System resource usage (CPU, RAM, uptime)
-- User password expiration dates
+- Platform-specific health data (e.g., Windows processes, Linux user info)
 
-The project loads PowerShell scripts from a local `scripts/` folder and executes them on remote servers, automatically converting the output to JSON format.
+The project loads scripts from platform-specific folders (`scripts/ps1/` for Windows, `scripts/bash/` for Linux) and maps them to commands via `commands.json`. The server appends `ConvertTo-Json` to PowerShell commands when `require_converttojson` is true; bash scripts print JSON natively.
 
 ## Features
 
-- **SSH Connectivity**: Connect to Windows SSH servers using password authentication
-- **PowerShell Script Execution**: Load and execute .ps1 scripts from the local `scripts/` directory
-- **JSON Output**: Command output is automatically converted to JSON via `ConvertTo-Json`
-- **Multi-site Support**: Configure multiple server sites with individual servers in `servers.json`
+- **Dual-Platform SSH Connectivity**: Connect to Windows and Linux SSH servers using password authentication
+- **Platform-Aware Script Execution**: PowerShell (.ps1) for Windows servers; Bash (.sh) for Linux servers
+- **JSON Output**: PowerShell output converted via `ConvertTo-Json`; bash scripts print JSON natively
+- **Multi-Site Support**: Configure multiple server sites with individual servers in `servers.json`
 - **REST API**: Express.js-based API with endpoints for:
   - Service discovery (available sites, servers, commands)
   - Running commands on all servers
   - Running commands on specific sites or servers
-- **ConvertTo-Json Support**: Commands can be appended with `ConvertTo-Json` for automatic JSON parsing
+- **Mock Data for Testing**: Expected outputs stored in `mock_data/` for offline test validation
+- **Platform Resolution**: Server `platform` field selects the appropriate script variant
 
 ## Project Structure
 
 ```
 ssh-client-project/
-├── .env                 # Environment variables (SSH credentials)
-├── .env.example         # Example environment variables
-├── commands.json        # Command configuration mapping
-├── package.json         # Node.js dependencies
-├── servers.json         # Server configuration (sites and servers)
-├── server.js            # Main Express.js API server
-├── jest.config.js       # Jest testing configuration
-├── .gitignore           # Git ignore rules
-├── scripts/             # PowerShell scripts folder
-│   ├── get_proc_matlab.ps1    # Get running MATLAB processes
-│   ├── get_server_stats.ps1   # Get CPU, RAM, and uptime stats
-│   └── get_users_passwordexpirydate.ps1  # Get user password expiration dates
-├── __tests/             # Integration test files
-└── node_modules/        # npm dependencies
+├── .devcontainer/         # Dev container configuration
+├── .env.example           # Example environment variables
+├── .gitignore             # Git ignore rules (servers.json)
+├── README.md
+├── __tests/
+│   └── ssh-integration.test.js
+├── commands.json          # Command → script name mapping
+├── jest.config.js         # Jest testing configuration
+├── lib/
+│   └── scripts.js         # Command-resolution helpers
+├── mock_data/
+│   ├── ps1/
+│   │   └── get_server_stats.json   # Expected Windows stats output
+│   └── bash/
+│       └── get_server_stats.json   # Expected Linux stats output
+├── package.json           # Node.js dependencies
+├── scripts/
+│   ├── ps1/
+│   │   └── get_server_stats.ps1   # Windows PowerShell script
+│   └── bash/
+│       └── get_server_stats.sh    # Linux Bash script
+├── server.js              # Main Express.js API server
+├── servers.json           # Server configuration (gitignored, user-provided)
+└── node_modules/          # npm dependencies
 ```
 
 ## Configuration
 
 ### Environment Variables (.env)
 
-Create a `.env` file based on `.env.example`:
+Copy `.env.example` and create a `.env` file. The variables control test execution:
 
 ```
-TEST_SSH_HOST=your_server_ip
+TEST_SSH_HOST=test_ssh_host_ip
 TEST_SSH_PORT=22
-TEST_SSH_USER=your_username
-TEST_SSH_PASSWORD=your_password
-TEST_SSH_COMMAND=get_proc_matlab
+TEST_SSH_USER=test_username
+TEST_SSH_PASSWORD=test_password
+TEST_SSH_COMMAND=test_command_to_send
+TEST_SSH_PLATFORM=windows
+QUEUE_LENGTH=5
+SERVER_QUEUE_LENGTH=3
 ```
+
+**Key variables:**
+
+| Variable | Description |
+|---|---|
+| `TEST_SSH_HOST` | SSH server hostname or IP for integration tests |
+| `TEST_SSH_PORT` | SSH port (default 22) |
+| `TEST_SSH_USER` | SSH username for test connection |
+| `TEST_SSH_PASSWORD` | SSH password for test connection |
+| `TEST_SSH_COMMAND` | Command name to execute during tests (e.g. `get_server_stats`) |
+| `TEST_SSH_PLATFORM` | Target platform for SSH test: `"windows"` (default, appends `ConvertTo-Json`) or `"linux"` (native bash script). When unset, defaults to the PowerShell/Windows flow. |
+| `QUEUE_LENGTH` | Default number of simultaneous SSH sessions (5) |
+| `SERVER_QUEUE_LENGTH` | Per-server queue length (3) |
 
 ### servers.json
 
-Server configuration defining sites and their servers:
+Server configuration defining sites and their servers. Each server object gains an optional `platform` field: `"windows"` (default when omitted) or `"linux"`.
 
 ```json
 {
   "sites": [
     {
       "site": {
-        "name": "Site Name",
-        "id": "SITE123",
-        "timezone": "America/Mexico_City"
+        "name": "Production Site",
+        "id": "SITE001",
+        "timezone": "America/New_York"
       },
       "servers": [
         {
-          "name": "ServerName",
-          "host": "192.168.1.1",
+          "name": "WIN-SERVER01",
+          "host": "192.168.1.10",
           "port": 22,
-          "user": "username",
-          "password": "password"
+          "user": "admin",
+          "password": "password",
+          "platform": "windows"
+        }
+      ]
+    },
+    {
+      "site": {
+        "name": "Linux Site",
+        "id": "SITE002",
+        "timezone": "Europe/London"
+      },
+      "servers": [
+        {
+          "name": "LINUX-SERVER01",
+          "host": "10.0.0.50",
+          "port": 22,
+          "user": "deploy",
+          "password": "password",
+          "platform": "linux"
         }
       ]
     }
@@ -85,82 +129,250 @@ Server configuration defining sites and their servers:
 }
 ```
 
+- `platform: "windows"` — the PowerShell script variant is sent (with `ConvertTo-Json` appended when `require_converttojson` is true)
+- `platform: "linux"` — the Bash script variant is sent (prints JSON natively)
+- When `platform` is omitted, the server defaults to Windows/PowerShell behavior
+
 ### commands.json
 
-Command configuration mapping script names:
+Command configuration maps a command name to a script base name (without extension). The system discovers platform variants by checking for file existence in `scripts/ps1/` and `scripts/bash/`.
 
 ```json
 {
   "commands": {
-    "get_proc_matlab": "get_proc_matlab",
-    "get_server_stats": "get_server_stats",
-    "get_users_passwordexpirydate": "get_users_passwordexpirydate"
+    "get_server_stats": "get_server_stats"
   },
-  "default": "get_proc_matlab",
+  "default": "get_server_stats",
   "require_converttojson": true
 }
 ```
 
-### PowerShell Scripts (.ps1)
+- `commands` — maps command names to script base names
+- `default` — default command when none is specified
+- `require_converttojson` — when `true` and the server is Windows, `ConvertTo-Json` is appended to the command
 
-Scripts in the `scripts/` folder receive the script name (without `.ps1` extension) as the command value. The server automatically loads the corresponding .ps1 file and uses its content as the command to execute remotely.
+### PowerShell Scripts (Windows) — `scripts/ps1/`
 
-Example: `get_proc_matlab.ps1` is loaded when the command `get_proc_matlab` is executed.
+PowerShell scripts are executed on Windows SSH servers. The server loads the script content and, when `require_converttojson` is true, appends ` | ConvertTo-Json` so the output is valid JSON.
+
+Example: `get_server_stats.ps1`
+
+### Bash Scripts (Linux) — `scripts/bash/`
+
+Bash scripts are executed on Linux SSH servers. The script itself prints a JSON document — no server-side modification.
+
+Example: `get_server_stats.sh`
 
 ## API Endpoints
 
 ### GET `/`
 
-Returns service discovery information - available sites, servers, and commands. Does not accept `?command=` query parameter for execution.
+Returns service discovery information — available sites, servers, and command names. Does not accept `?command=` query parameter for execution.
 
 **Response:**
 ```json
 {
   "success": true,
-  "totalSites": 6,
-  "siteIdentifiers": [...],
-  "availableServers": ["MEXI105MATLABWAPP", "MEXI800WMLA01", ...],
-  "availableCommands": ["get_proc_matlab", "get_server_stats", "get_users_passwordexpirydate"]
+  "totalSites": 2,
+  "siteIdentifiers": ["SITE001", "SITE002"],
+  "availableServers": ["WIN-SERVER01", "LINUX-SERVER01"],
+  "availableCommands": ["get_server_stats"]
 }
 ```
 
+Note: `availableCommands` now returns command **names** (e.g., `["get_server_stats"]`), not script file paths.
+
 ### GET `/sites`
 
-Run all scripts or specified command for all servers.
+Run all scripts or a specified command for all servers.
 
 **Query Parameters:**
-- `command`: Specific command to run (defaults to "all")
+- `command` — Specific command name to run (defaults to the value of `commands.json`'s `"default"`)
 
 ### GET `/sites/site/:id`
 
 Execute commands for a specific site by ID (numeric index or string ID).
 
 **Query Parameters:**
-- `command`: Specific command to run
+- `command` — Specific command name to run
 
 ### GET `/sites/site/:id/servers`
 
 Execute commands for all servers within a specific site.
 
 **Query Parameters:**
-- `command`: Specific command to run
+- `command` — Specific command name to run
 
 ### GET `/sites/site/:id/servers/:name`
 
 Execute commands for a specific server by name within a site.
 
 **Query Parameters:**
-- `command`: Specific command to run
+- `command` — Specific command name to run
+
+## Response Convention
+
+The API returns NDJSON chunks for each server. Each chunk follows this envelope:
+
+```json
+{
+  "_ssh_status": 0,
+  "_ssh_error": null,
+  "server": {
+    "host": "192.168.1.10",
+    "port": 22,
+    "user": "admin",
+    "name": "WIN-SERVER01",
+    "platform": "windows"
+  },
+  "command_list": ["get_server_stats"],
+  "json_response": {
+    "CPU Usage (%)": 42,
+    "RAM Total (GB)": 16,
+    "RAM Used (GB)": 8,
+    "RAM Free (GB)": 8,
+    "RAM Usage (%)": 50,
+    "System Uptime": "10 days, 3 hours"
+  },
+  "commandName": "get_server_stats"
+}
+```
+
+- `_ssh_status` — SSH execution status (0 = success)
+- `_ssh_error` — Error message if execution failed
+- `server` — Server info including `platform` ("windows" or "linux")
+- `command_list` — List of commands executed
+- `json_response` — Parsed JSON from the script output
+- `commandName` — The command name from `commands.json`
+
+**Platform differences:**
+- **Windows (PowerShell):** The server appends ` | ConvertTo-Json` to the script content; the output is PowerShell's converted JSON
+- **Linux (Bash):** The bash script prints JSON natively; no modification is made
+
+Both flows return responses with the same NDJSON envelope and `json_response` convention.
 
 ## How It Works
 
-1. The server loads configuration from `servers.json` and `commands.json`
-2. PowerShell scripts from the `scripts/` folder are loaded and mapped to command names
-3. When an API endpoint is hit, SSH connections are established to the configured servers
-4. The corresponding PowerShell script is executed on each server
-5. Output is parsed - if valid JSON, it's stored in `json_response`; otherwise, raw output is kept
-6. If `require_converttojson` is true in `commands.json`, `ConvertTo-Json` is appended to commands that don't already include it
-7. Results are returned as JSON with standardized format
+1. **Config Load** — The server reads `servers.json` (sites and servers with optional `platform`) and `commands.json` (command → script name mapping) on startup
+2. **Command Resolution** — For each command, `lib/scripts.js` builds a list of `{ name, windows, linux }` entries by checking which platform script files exist (`scripts/ps1/<name>.ps1` and `scripts/bash/<name>.sh`)
+3. **Platform Selection** — When a request targets a specific server, the server's `platform` field selects which script variant to use (`windows` → PowerShell, `linux` → Bash)
+4. **Cross-Platform Fallback** — If the preferred platform script is not found, the system falls back to the other platform's script
+5. **Script Execution** — The script content is sent via SSH exec:
+   - For Windows: script content with ` | ConvertTo-Json` appended (if `require_converttojson` is true)
+   - For Linux: script content as-is (the script prints JSON natively)
+6. **Response Parsing** — Output is parsed as JSON into the `json_response` field of the NDJSON stream
+7. **NDJSON Streaming** — Results stream back as NDJSON, one chunk per server per command
+
+## lib/scripts.js
+
+The `lib/scripts.js` module provides command-resolution helpers:
+
+| Function | Description |
+|---|---|
+| `buildCommandList(commands)` | Builds the full command list with `{ name, windows, linux }` entries |
+| `getCommandList(commands)` | Returns the flat list of command names |
+| `resolveCommandForServer(commands, commandName, platform)` | Resolves the appropriate script content for a server's platform |
+| `listCommandNames(commands)` | Lists all command names from the config |
+| `resolveScriptPath(commands, commandName, platform)` | Returns the file path to the script on disk |
+| `loadScriptContent(commands, commandName, platform)` | Reads and returns script file content as a string |
+
+Tests and `server.js` both use this module.
+
+## Testing
+
+### Run Tests
+
+```bash
+npm test
+```
+
+The test suite runs via Jest (`jest.config.js`).
+
+### Offline Checks (No SSH Credentials Required)
+
+Even without `TEST_SSH_*` credentials, the suite validates:
+
+- **Script structure** — Verifies `scripts/ps1/` and `scripts/bash/` exist with expected files
+- **Mock data layout** — Checks `mock_data/ps1/` and `mock_data/bash/` contain expected outputs
+- **Mock data convention** — Validates both mock files contain the same keys with matching types
+- **Local bash execution** — Runs the bash stats script locally on the dev host and validates JSON parse
+- **lib/scripts.js resolution** — Checks platform-aware command resolution works correctly
+
+### Online Checks (SSH Credentials Required)
+
+With `TEST_SSH_HOST`, `TEST_SSH_USER`, and `TEST_SSH_PASSWORD` set, the suite additionally performs real SSH exec:
+
+- **`TEST_SSH_PLATFORM` unset or `"windows"`** — Tests the PowerShell flow (command with `ConvertTo-Json` appended)
+- **`TEST_SSH_PLATFORM=linux`** — Tests the Bash flow (script prints JSON natively)
+
+### Mock Data
+
+The `mock_data/` directory contains expected JSON outputs for each platform:
+
+- `mock_data/ps1/get_server_stats.json` — Expected output from the PowerShell script
+- `mock_data/bash/get_server_stats.json` — Expected output from the Bash script
+
+Both files use the same key convention:
+
+```json
+{
+  "CPU Usage (%)": 0,
+  "RAM Total (GB)": 0,
+  "RAM Used (GB)": 0,
+  "RAM Free (GB)": 0,
+  "RAM Usage (%)": 0,
+  "System Uptime": ""
+}
+```
+
+Tests validate that real or mock output shapes match these expected files.
+
+## Adding New Scripts
+
+### Windows (PowerShell)
+
+1. Create a script: `scripts/ps1/<name>.ps1`
+2. The script should use `ConvertTo-Json` (either explicitly at the end, or rely on `require_converttojson` to append it)
+3. Map it in `commands.json`:
+   ```json
+   {
+     "commands": {
+       "get_server_stats": "get_server_stats",
+       "<new_command>": "<new_command>"
+     }
+   }
+   ```
+4. The server will discover `scripts/ps1/<new_command>.ps1` automatically
+
+### Linux (Bash)
+
+1. Create a script: `scripts/bash/<name>.sh`
+2. The script must print a **single valid JSON line** — use the standard key convention:
+   ```json
+   {
+     "CPU Usage (%)": 0,
+     "RAM Total (GB)": 0,
+     "RAM Used (GB)": 0,
+     "RAM Free (GB)": 0,
+     "RAM Usage (%)": 0,
+     "System Uptime": ""
+   }
+   ```
+3. Map it in `commands.json`:
+   ```json
+   {
+     "commands": {
+       "get_server_stats": "get_server_stats",
+       "<new_command>": "<new_command>"
+     }
+   }
+   ```
+4. Add a corresponding mock data file: `mock_data/bash/<name>.json`
+5. The server will discover `scripts/bash/<new_command>.sh` automatically
+
+### Both Platforms
+
+If a script exists on only one platform, it is still accessible to servers of the opposite platform (with a fallback). For best results, maintain both variants.
 
 ## Development
 
@@ -183,18 +395,6 @@ npm start
 
 The server will start on port 3000 (or the port specified in `PORT` environment variable).
 
-### Testing
+---
 
-Integration tests require SSH credentials. Set environment variables or use `.env`:
-
-```bash
-TEST_SSH_HOST=your_host TEST_SSH_USER=your_user TEST_SSH_PASSWORD=your_password npm test
-```
-
-### Adding New Scripts
-
-1. Create a new `.ps1` file in the `scripts/` folder
-2. Add the command mapping in `commands.json`:
-   ```json
-   "new_command": "script_name_without_extension"
-   ```
+*SSH Server Health — PowerShell & Bash* supports dual-platform server monitoring through platform-aware script execution, consistent NDJSON responses, and comprehensive offline/online test coverage.
