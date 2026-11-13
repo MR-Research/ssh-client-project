@@ -31,7 +31,7 @@ ssh-client-project/
 ├── .devcontainer/         # Dev container configuration
 ├── .env.example           # Example environment variables
 ├── .gitignore             # Git ignore rules (servers.json)
-├── LICENSE                # GNU General Public License v3 (full text)
+├── LICENSE                # MIT License
 ├── README.md
 ├── __tests/
 │   └── ssh-integration.test.js
@@ -398,31 +398,27 @@ The server will start on port 3000 (or the port specified in `PORT` environment 
 
 ## License
 
-### Project License — GNU General Public License v3 (GPLv3)
+This project is licensed under the **MIT License** — the full license text
+is provided in [`LICENSE`](LICENSE).
 
-This project is open source and licensed under the **GNU General Public License v3.0 only** — the full license text is provided in [`LICENSE`](LICENSE).
-
-> Copyright (C) 2026 David Cantú
 >
-> This program is free software: you can redistribute it and/or modify it
-> under the terms of the GNU General Public License as published by the
-> Free Software Foundation, either version 3 of the License.
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
 >
-> This program is distributed in the hope that it will be useful,
-> but WITHOUT ANY WARRANTY; without even the implied warranty of
-> MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-> GNU General Public License for more details.
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
 >
-> You should have received a copy of the GNU General Public License
-> along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-**Copyleft ("viral") terms:** the GPLv3 is a strong copyleft license. Any
-derivative work of this project — and any distribution of this project or of
-a work that combines, links, or bundles with it — must itself be licensed
-under the GPLv3 (or a later version, where the additional permissions apply),
-and the complete corresponding source code must be provided with it. The
-four freedoms (run, study, share, improve) apply, and the program comes
-without warranty of any kind.
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.
 
 ### Node.js Dependency Licenses
 
@@ -453,20 +449,18 @@ Full transitive dependency tree (338 installed packages):
 | Unlicense | 1 (`tweetnacl`) |
 | MIT OR CC0-1.0 | 1 (`type-fest`) |
 
-All of these licenses are compatible with GPLv3: MIT, ISC, the BSD family,
-BlueOak-1.0.0 and Unlicense are permissive licenses, and GPLv3 explicitly
-permits combining with Apache-2.0. Two notes:
+All of these licenses are compatible with the MIT license. Two notes:
 
 - `caniuse-lite` (CC-BY-4.0) is a **data-only** package (browser
   compatibility tables) used exclusively by the build/test toolchain
   (`browserslist`/`babel`), not part of the runtime server code. If you
   redistribute a bundled build that includes it, the CC-BY attribution
   requirement applies to that data file.
-- `type-fest` is dual-licensed `(MIT OR CC0-1.0)` — the MIT branch is
-  GPLv3-compatible.
+- `type-fest` is dual-licensed `(MIT OR CC0-1.0)` — both options are
+  MIT-compatible.
 
 Dependency licenses apply to the dependencies in their own right; the
-GPLv3 license above applies to this project's code.
+MIT license above applies to this project's code.
 
 ---
 
