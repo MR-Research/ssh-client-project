@@ -20,14 +20,6 @@ const bashMockRaw = fs.readFileSync(
 );
 const bashMock = JSON.parse(bashMockRaw);
 
-const errorsJson = JSON.parse(
-  fs.readFileSync(path.join(PROJECT_ROOT, 'mock_data', 'errors.json'), 'utf8')
-);
-
-// Build lookup by id
-const errorsById = {};
-errorsJson.forEach(e => { errorsById[e.id] = e; });
-
 // ── beforeAll / afterAll ─────────────────────────────────────────────────────
 let savedMockMode, savedMockLatencyMs;
 let serversJsonExists, serversJsonOriginalContent;
@@ -102,42 +94,6 @@ function makeServer(overrides = {}) {
   };
 }
 
-/**
- * Parse hex-framed NDJSON from the wire (or plain JSON lines from captureWriter).
- * Each frame: <hexlen>\r\n<json>\r\n
- */
-function parseNDJSONWire(raw) {
-  const results = [];
-  const lines = raw.split('\n');
-  let pendingContent = null;
-  for (const line of lines) {
-    if (line.includes('\r\n')) {
-      // Handle cases where content came on the same line as hex header
-      const parts = line.split('\r\n');
-      for (const part of parts) {
-        if (part.match(/^[0-9a-fA-F]+$/)) {
-          // hex length — next line is content (or pendingContent already captured)
-          continue;
-        }
-        if (part.trim()) {
-          try { results.push(JSON.parse(part)); } catch (_) { /* skip */ }
-        }
-      }
-    } else if (pendingContent !== null && line.trim()) {
-      // This is the content line after a hex header
-      try { results.push(JSON.parse(line)); } catch (_) { /* skip */ }
-      pendingContent = null;
-    } else if (line.trim().match(/^[0-9a-fA-F]+$/)) {
-      // This is a standalone hex header line
-      pendingContent = true;
-    } else if (line.trim()) {
-      // Plain JSON line (from captureWriter or trailing content)
-      try { results.push(JSON.parse(line)); } catch (_) { /* skip */ }
-    }
-  }
-  return results;
-}
-
 const commandEntry = {
   name: 'get_server_stats',
   windows: 'get_server_stats',
@@ -196,12 +152,13 @@ describe('connectAndExecute mock-mode unit tests', () => {
   test(
     'error mock: ps1 script failure',
     async () => {
+      const id = 'ps1_get_server_stats_err';
       const writer = captureWriter();
       const server = makeServer({
         platform: 'windows',
         name: 'ERR-WIN',
         host: '10.0.0.3',
-        mock_error: 'err_ps1_get_server_stats_script_failure'
+        mock_error: id
       });
       await serverMod.connectAndExecute(
         server, commandEntry, writer.writeNDJSON,
@@ -211,20 +168,22 @@ describe('connectAndExecute mock-mode unit tests', () => {
       const chunk = JSON.parse(writer.chunks[0]);
       expect(chunk._ssh_status).toBe(false);
       expect(chunk.json_response).toBeNull();
-      expect(chunk._ssh_error).toBe(errorsById['err_ps1_get_server_stats_script_failure'].stderr);
+      const expectedStderr = serverMod.getMockErrors().find(e => e.id === id).stderr;
+      expect(chunk._ssh_error).toBe(expectedStderr);
     },
     20000
   );
 
   test(
-    'error mock: bash command not found (127)',
+    'error mock: bash permission denied (exitCode 1)',
     async () => {
+      const id = 'bash_get_server_stats_err';
       const writer = captureWriter();
       const server = makeServer({
         platform: 'linux',
         name: 'ERR-LIN-1',
         host: '10.0.0.4',
-        mock_error: 'err_bash_get_server_stats_command_not_found'
+        mock_error: id
       });
       await serverMod.connectAndExecute(
         server, commandEntry, writer.writeNDJSON,
@@ -234,20 +193,22 @@ describe('connectAndExecute mock-mode unit tests', () => {
       const chunk = JSON.parse(writer.chunks[0]);
       expect(chunk._ssh_status).toBe(false);
       expect(chunk.json_response).toBeNull();
-      expect(chunk._ssh_error).toBe(errorsById['err_bash_get_server_stats_command_not_found'].stderr);
+      const expectedStderr = serverMod.getMockErrors().find(e => e.id === id).stderr;
+      expect(chunk._ssh_error).toBe(expectedStderr);
     },
     20000
   );
 
   test(
-    'error mock: bash permission denied',
+    'error mock: bash command not found (exitCode 127)',
     async () => {
+      const id = 'bash_get_server_stats_err_127';
       const writer = captureWriter();
       const server = makeServer({
         platform: 'linux',
         name: 'ERR-LIN-2',
         host: '10.0.0.5',
-        mock_error: 'err_bash_get_server_stats_permission_denied'
+        mock_error: id
       });
       await serverMod.connectAndExecute(
         server, commandEntry, writer.writeNDJSON,
@@ -257,7 +218,8 @@ describe('connectAndExecute mock-mode unit tests', () => {
       const chunk = JSON.parse(writer.chunks[0]);
       expect(chunk._ssh_status).toBe(false);
       expect(chunk.json_response).toBeNull();
-      expect(chunk._ssh_error).toBe(errorsById['err_bash_get_server_stats_permission_denied'].stderr);
+      const expectedStderr = serverMod.getMockErrors().find(e => e.id === id).stderr;
+      expect(chunk._ssh_error).toBe(expectedStderr);
     },
     20000
   );
@@ -340,7 +302,7 @@ describe('API-level (built-in demo topology)', () => {
       const res = await fetch(`http://127.0.0.1:${testPort}/sites?format=json`);
       expect(res.status).toBe(200);
       const raw = await res.text();
-      const results = parseNDJSONWire(raw);
+      const results = serverMod.parseNDJSONWire(raw);
 
       // Built-in demo topology has 5 servers
       expect(results.length).toBe(5);
@@ -353,9 +315,9 @@ describe('API-level (built-in demo topology)', () => {
       // Success servers: WIN-MOCK-01 (windows, ps1 mock) and LIN-MOCK-01 (linux, bash mock)
       expect(successServers.map(r => r.server.name).sort()).toEqual(['LIN-MOCK-01', 'WIN-MOCK-01']);
 
-      // The 3 failed servers' _ssh_error set should match the 3 errors.json stderrs
+      // The 3 failed servers' _ssh_error set should match the 3 errors stderrs
       const failStderrs = new Set(failServers.map(r => r._ssh_error));
-      const expectedStderrs = new Set(errorsJson.map(e => e.stderr));
+      const expectedStderrs = new Set(serverMod.getMockErrors().map(e => e.stderr));
       expect(failStderrs.size).toBe(3);
       for (const s of expectedStderrs) {
         expect(failStderrs.has(s)).toBe(true);

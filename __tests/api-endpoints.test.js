@@ -3,6 +3,10 @@ const fs = require('fs');
 const http = require('http');
 const { Client } = require('ssh2');
 
+// Top-level reference to the stateless parseNDJSONWire from the server module.
+// This is identical across module instances, so we require once before resetModules.
+const serverLibRef = require('../server.js');
+
 const serversJsonPath = path.join(__dirname, '..', 'servers.json');
 
 let preExistedServersJson = false;
@@ -81,31 +85,6 @@ afterAll(async () => {
 });
 
 /**
- * Parse NDJSON wire format: `<hex-length>\r\n<json-line>\r\n`
- * Returns array of parsed JSON objects.
- */
-function parseNDJSONWire(raw) {
-  const chunks = [];
-  let pos = 0;
-  while (pos < raw.length) {
-    const lf1 = raw.indexOf('\r\n', pos);
-    if (lf1 === -1) break;
-    const hexLenStr = raw.substring(pos, lf1);
-    const hexLen = parseInt(hexLenStr, 16);
-    if (Number.isNaN(hexLen)) break;
-    const lineStart = lf1 + 2;
-    const lineEnd = lineStart + hexLen;
-    if (lineEnd + 1 >= raw.length || raw[lineEnd] !== '\r' || raw[lineEnd + 1] !== '\n') {
-      break;
-    }
-    const jsonLine = raw.substring(lineStart, lineEnd);
-    chunks.push(JSON.parse(jsonLine));
-    pos = lineEnd + 2;
-  }
-  return chunks;
-}
-
-/**
  * HTTP GET helper that returns status and raw body.
  * Uses Node 26 global fetch when available, falls back to http.get.
  */
@@ -158,7 +137,7 @@ describe('API endpoints', () => {
   test('GET /sites?format=json returns 200 with NDJSON chunks (ECONNREFUSED)', async () => {
     const { status, body } = await httpGet(baseUrl + '/sites?format=json');
     expect(status).toBe(200);
-    const chunks = parseNDJSONWire(body);
+    const chunks = serverLibRef.parseNDJSONWire(body);
     expect(chunks.length).toBeGreaterThan(0);
     for (const chunk of chunks) {
       expect(chunk._ssh_status).toBe(false);
@@ -174,7 +153,7 @@ describe('API endpoints', () => {
   test('GET /sites?format=json&commandName=get_server_stats returns chunk with that commandName', async () => {
     const { status, body } = await httpGet(baseUrl + '/sites?format=json&commandName=get_server_stats');
     expect(status).toBe(200);
-    const chunks = parseNDJSONWire(body);
+    const chunks = serverLibRef.parseNDJSONWire(body);
     expect(chunks.length).toBeGreaterThan(0);
     // Check at least one chunk has the expected commandName
     const found = chunks.some(c => c.commandName === 'get_server_stats');
@@ -210,7 +189,7 @@ describe('API endpoints', () => {
   test('GET /sites/site/TEST001?format=json returns 200 NDJSON flow', async () => {
     const { status, body } = await httpGet(baseUrl + '/sites/site/TEST001?format=json');
     expect(status).toBe(200);
-    const chunks = parseNDJSONWire(body);
+    const chunks = serverLibRef.parseNDJSONWire(body);
     expect(chunks.length).toBeGreaterThan(0);
     for (const chunk of chunks) {
       expect(chunk._ssh_status).toBe(false);
@@ -221,7 +200,7 @@ describe('API endpoints', () => {
   test('GET /sites/site/0/servers?format=json returns 200 NDJSON flow', async () => {
     const { status, body } = await httpGet(baseUrl + '/sites/site/0/servers?format=json');
     expect(status).toBe(200);
-    const chunks = parseNDJSONWire(body);
+    const chunks = serverLibRef.parseNDJSONWire(body);
     expect(chunks.length).toBeGreaterThan(0);
   }, 20000);
 
@@ -229,7 +208,7 @@ describe('API endpoints', () => {
     const url = baseUrl + '/sites/site/TEST001/servers/T1?format=json&commandName=get_server_stats';
     const { status, body } = await httpGet(url);
     expect(status).toBe(200);
-    const chunks = parseNDJSONWire(body);
+    const chunks = serverLibRef.parseNDJSONWire(body);
     expect(chunks.length).toBeGreaterThan(0);
   }, 20000);
 

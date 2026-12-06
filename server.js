@@ -79,28 +79,56 @@ try {
   console.warn(`Could not read commands config: ${e.message}. Using empty commands config.`);
 }
 
-// Mock data loading
-const mockErrorsPath = path.join(__dirname, 'mock_data', 'errors.json');
+// Mock error fixtures: one JSON file per error inside the platform mock folders
+// (mock_data/ps1, mock_data/bash), named after the script with an '_err' suffix
+// (optionally '_err_<variant>'). File content is a JSON string holding ONLY the
+// stderr output. id/platform/command/exitCode are INFERRED from location/name:
+//   platform  = folder name ('ps1' | 'bash')
+//   command   = file name minus '_err[_<variant>].json'
+//   id        = '<platform>_<command>_err' (+ '_' + variant when present)
+//   exitCode  = variant parsed as a number when numeric, otherwise 1
+// Convention: script names must not themselves end in '_err'.
+const MOCK_ERROR_RE = /^(.+)_err(?:_([A-Za-z0-9]+))?\.json$/;
 let mockErrors = [];
-try {
-  const mockErrorsData = fs.readFileSync(mockErrorsPath, 'utf8');
-  mockErrors = JSON.parse(mockErrorsData);
-  if (!Array.isArray(mockErrors)) {
-    console.warn('mock_data/errors.json is not an array — using empty list');
-    mockErrors = [];
-  }
-} catch (e) {
-  console.warn(`Could not read mock_data/errors.json: ${e.message}. Using empty mock error list.`);
-}
+['ps1', 'bash'].forEach(dir => {
+  const mockDir = path.join(__dirname, 'mock_data', dir);
+  let files = [];
+  try { files = fs.readdirSync(mockDir); } catch (e) { console.warn(`Could not list mock_data/${dir}/: ${e.message}`); return; }
+  files.forEach(file => {
+    const m = file.match(MOCK_ERROR_RE);
+    if (!m) return;
+    const base = m[1];
+    const variant = m[2] || null;
+    let content;
+    try {
+      content = JSON.parse(fs.readFileSync(path.join(mockDir, file), 'utf8'));
+    } catch (e) {
+      console.warn(`Mock error file mock_data/${dir}/${file} is not a valid JSON string — skipped`);
+      return;
+    }
+    if (typeof content !== 'string') {
+      console.warn(`Mock error file mock_data/${dir}/${file} must contain a JSON string (stderr) — skipped`);
+      return;
+    }
+    mockErrors.push({
+      id: `${dir}_${base}_err${variant ? '_' + variant : ''}`,
+      platform: dir,
+      command: base,
+      exitCode: variant && /^\d+$/.test(variant) ? parseInt(variant, 10) : 1,
+      stderr: content
+    });
+  });
+});
+console.log(`Loaded ${mockErrors.length} mock error fixture(s) from mock_data/ (inferred from file locations)`);
 
-// Load success mocks: for dirs 'ps1' and 'bash', for each *.json file
+// Load success mocks: for dirs 'ps1' and 'bash', skip error fixtures
 const mockSuccessRaw = {};
 ['ps1', 'bash'].forEach(dir => {
   const mockDir = path.join(__dirname, 'mock_data', dir);
   try {
     const files = fs.readdirSync(mockDir);
     files.forEach(file => {
-      if (file.endsWith('.json')) {
+      if (file.endsWith('.json') && !MOCK_ERROR_RE.test(file)) {
         const base = file.replace(/\.json$/, '');
         const key = `${dir}/${base}`;
         try {
@@ -123,9 +151,9 @@ const BUILT_IN_MOCK_TOPOLOGY = {
       { name: 'LIN-MOCK-01', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux' }
     ]},
     { site: { name: 'Mock Site Two', id: 'MOCK-SITE-2', timezone: 'UTC' }, servers: [
-      { name: 'WIN-MOCK-02', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'windows', mock_error: 'err_ps1_get_server_stats_script_failure' },
-      { name: 'LIN-MOCK-02', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', mock_error: 'err_bash_get_server_stats_command_not_found' },
-      { name: 'LIN-MOCK-03', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', mock_error: 'err_bash_get_server_stats_permission_denied' }
+      { name: 'WIN-MOCK-02', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'windows', mock_error: 'ps1_get_server_stats_err' },
+      { name: 'LIN-MOCK-02', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', mock_error: 'bash_get_server_stats_err_127' },
+      { name: 'LIN-MOCK-03', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', mock_error: 'bash_get_server_stats_err' }
     ]}
   ]
 };
@@ -709,6 +737,32 @@ function startServer() {
   });
 }
 
+/**
+ * Parse NDJSON wire format: `<hex-length>\r\n<json-line>\r\n`
+ * Returns an array of parsed JSON objects from the wire string.
+ * (hexlen counts the JSON line INCLUDING its trailing newline)
+ */
+function parseNDJSONWire(raw) {
+  const chunks = [];
+  let pos = 0;
+  while (pos < raw.length) {
+    const lf1 = raw.indexOf('\r\n', pos);
+    if (lf1 === -1) break;
+    const hexLenStr = raw.substring(pos, lf1);
+    const hexLen = parseInt(hexLenStr, 16);
+    if (Number.isNaN(hexLen)) break;
+    const lineStart = lf1 + 2;
+    const lineEnd = lineStart + hexLen;
+    if (lineEnd + 1 >= raw.length || raw[lineEnd] !== '\r' || raw[lineEnd + 1] !== '\n') {
+      break;
+    }
+    const jsonLine = raw.substring(lineStart, lineEnd);
+    chunks.push(JSON.parse(jsonLine));
+    pos = lineEnd + 2;
+  }
+  return chunks;
+}
+
 if (require.main === module) startServer();
 
-module.exports = { app, startServer, loadScripts: () => {}, getCommandList, connectAndExecute, createNDJSONWriter, requireJsonFormat, commandsConfig, getState: () => ({ allServers, totalSites, command_list, convertToJson, queueLength, serverQueueLength, mockMode, activeConnections: activeClients.size }) };
+module.exports = { app, startServer, loadScripts: () => {}, getCommandList, connectAndExecute, createNDJSONWriter, requireJsonFormat, commandsConfig, getState: () => ({ allServers, totalSites, command_list, convertToJson, queueLength, serverQueueLength, mockMode, activeConnections: activeClients.size }), MOCK_ERROR_RE, parseNDJSONWire, getMockErrors: () => mockErrors, getMockSuccessKeys: () => Object.keys(mockSuccessRaw) };

@@ -1,4 +1,6 @@
 .env
 node_modules/
 package-lock.json
-servers.jsoncoverage/
+servers.json
+coverage/
+testserver.js

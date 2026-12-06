@@ -41,10 +41,15 @@ ssh-client-project/
 │   └── scripts.js         # Command-resolution helpers
 ├── mock_data/
 │   ├── ps1/
-│   │   └── get_server_stats.json   # Expected Windows stats output
+│   │   ├── get_server_stats.json   # Expected Windows stats output
+│   │   └── get_server_stats_err.json   # PowerShell script failure (stderr as JSON string)
 │   └── bash/
-│       └── get_server_stats.json   # Expected Linux stats output
+│       ├── get_server_stats.json       # Expected Linux stats output
+│       ├── get_server_stats_err.json   # Bash permission denied (stderr as JSON string)
+│       └── get_server_stats_err_127.json  # Bash command not found (stderr as JSON string)
 ├── package.json           # Node.js dependencies
+├── validate.js            # npm validate — validate scripts on the test server
+├── testserver.example.js  # Template for the gitignored testserver.js
 ├── scripts/
 │   ├── ps1/
 │   │   └── get_server_stats.ps1   # Windows PowerShell script
@@ -245,6 +250,14 @@ The built-in demo topology creates 2 sites and 5 servers:
 | MOCK-SITE-2 | LIN-MOCK-02 | linux | ❌ command not found, exit 127 (err_bash) |
 | MOCK-SITE-2 | LIN-MOCK-03 | linux | ❌ permission denied, exit 1 (err_bash) |
 
+Error fixture ids are **inferred from file location**:
+
+| Server | Error Fixture File | Inferred `mock_error` id |
+|--------|--------------------|--------------------------|
+| WIN-MOCK-02 | `mock_data/ps1/get_server_stats_err.json` | `ps1_get_server_stats_err` |
+| LIN-MOCK-02 | `mock_data/bash/get_server_stats_err_127.json` | `bash_get_server_stats_err_127` |
+| LIN-MOCK-03 | `mock_data/bash/get_server_stats_err.json` | `bash_get_server_stats_err` |
+
 ### Custom servers with `mock_error`
 
 Add a `mock_error` field to any server in your `servers.json` to select an error fixture by id:
@@ -259,7 +272,7 @@ Add a `mock_error` field to any server in your `servers.json` to select an error
       "port": 22,
       "user": "u",
       "password": "p",
-      "mock_error": "err_bash_get_server_stats_command_not_found"
+      "mock_error": "bash_get_server_stats_err_127"
     }]
   }]
 }
@@ -284,6 +297,20 @@ curl http://localhost:3000/
 # Stream mock results for all servers
 curl http://localhost:3000/sites?format=json
 ```
+
+## Validation (`npm validate`)
+
+Before pushing a script to all production servers, validate it on a dedicated test server and capture its real output as the mock fixture:
+
+```bash
+npm validate
+```
+
+- Copy `testserver.example.js` to `testserver.js` (gitignored) and fill in the test server's `host`, `port`, `user`, `password`, and `platform` (`"windows"` → validates PowerShell scripts, `"linux"` → bash scripts).
+- For every command in `commands.json`, each platform variant that ALREADY has a valid JSON mock in `mock_data/<platform>/` is skipped; variants WITHOUT one are executed on the test server over real SSH (via the main pipeline).
+- A successful run stores the real JSON response in the proper directory: `mock_data/<platform>/<script>.json` — making it immediately usable by mock mode.
+- Variants whose platform does not match the test server are reported as not validatable (they are not silently passed).
+- Exit code: `0` when everything executed succeeded (skips are fine), `1` when any executed validation failed or `testserver.js` is missing.
 
 ## Response Convention
 
@@ -389,7 +416,28 @@ The `mock_data/` directory contains expected JSON outputs and error fixtures:
 
 - `mock_data/ps1/get_server_stats.json` — Expected output from the PowerShell script
 - `mock_data/bash/get_server_stats.json` — Expected output from the Bash script
-- `mock_data/errors.json` — Array of 3 mock error outputs representing distinct failure modes (PowerShell script error, bash command-not-found, bash permission denied)
+- `mock_data/ps1/get_server_stats_err.json` — PowerShell script error (stderr as JSON string)
+- `mock_data/bash/get_server_stats_err.json` — Bash permission denied error (stderr as JSON string)
+- `mock_data/bash/get_server_stats_err_127.json` — Bash command-not-found / awk missing (stderr as JSON string)
+
+Error mock files follow a **location-based inference** convention:
+
+| Property | Inferred From |
+|----------|---------------|
+| `platform` | Folder name (`ps1` / `bash`) |
+| `command`  | File name without `_err[_<variant>].json` suffix |
+| `id`       | `<platform>_<command>_err` (+ `_<variant>` when present) |
+| `exitCode` | Numeric `<variant>` suffix, or `1` when absent |
+
+**Convention**: script/command names must not themselves end in `_err` (the `_err` suffix is reserved for error fixtures).
+
+Inferred error fixtures:
+
+| File | Inferred id | Platform | Exit code |
+|------|-------------|----------|-----------|
+| `ps1/get_server_stats_err.json` | `ps1_get_server_stats_err` | ps1 | 1 |
+| `bash/get_server_stats_err.json` | `bash_get_server_stats_err` | bash | 1 |
+| `bash/get_server_stats_err_127.json` | `bash_get_server_stats_err_127` | bash | 127 |
 
 Both mock data files use the same key convention:
 
