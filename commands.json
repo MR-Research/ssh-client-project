@@ -3,5 +3,6 @@
     "get_server_stats": "get_server_stats"
   },
   "default": "get_server_stats",
-  "require_converttojson": true
+  "require_converttojson": true,
+  "powershell_wrapper": true
 }

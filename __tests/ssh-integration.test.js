@@ -403,23 +403,79 @@ describe('Platform command resolution (lib/scripts.js)', () => {
     expect(entry.linux.length).toBeGreaterThan(0);
   });
 
-  test('windows content ends with "| ConvertTo-Json" (require_converttojson is true)', () => {
+  test('windows content uses powershell wrapper (powershell_wrapper=true in config)', () => {
     const commandList = scripts.buildCommandList(commandsConfig);
     const entry = commandList.find((e) => e.name === 'get_server_stats');
-    expect(entry.windows).toContain(' | ConvertTo-Json');
+    expect(entry.windows).toMatch(/^powershell -NonInteractive -ExecutionPolicy Bypass -EncodedCommand [A-Za-z0-9+\/=]+$/);
   });
 
-  test('windows content is ps1 file content (ConvertTo-Json appended only if missing)', () => {
+  test('windows wrapper decodes to ps1 file content (ConvertTo-Json appended only if missing)', () => {
     const commandList = scripts.buildCommandList(commandsConfig);
     const entry = commandList.find((e) => e.name === 'get_server_stats');
     const ps1Path = path.join(PROJECT_ROOT, 'scripts', 'ps1', 'get_server_stats.ps1');
     const ps1Content = fs.readFileSync(ps1Path, 'utf8');
-    // Per contract: ' | ConvertTo-Json' is appended only when the content does not
-    // already include ConvertTo-Json (this ps1 file ends with it, so it is used as-is).
-    const expected = ps1Content.includes('ConvertTo-Json')
+    const expectedInner = ps1Content.includes('ConvertTo-Json')
       ? ps1Content
       : ps1Content + ' | ConvertTo-Json';
-    expect(entry.windows).toEqual(expected);
+    const b64 = entry.windows.substring(entry.windows.indexOf('-EncodedCommand ') + 16);
+    const decoded = Buffer.from(b64, 'base64').toString('utf16le');
+    expect(decoded).toEqual(expectedInner);
+  });
+
+  describe('PowerShell wrapper (configurable)', () => {
+    test('wrapPowerShellCommand produces valid powershell -EncodedCommand', () => {
+      const wrapped = scripts.wrapPowerShellCommand('Write-Output "hello"');
+      expect(wrapped).toMatch(/^powershell -NonInteractive -ExecutionPolicy Bypass -EncodedCommand /);
+      const b64 = wrapped.substring(wrapped.indexOf('-EncodedCommand ') + 16);
+      const decoded = Buffer.from(b64, 'base64').toString('utf16le');
+      expect(decoded).toEqual('Write-Output "hello"');
+    });
+
+    test('buildCommandList with powershell_wrapper=false returns raw content', () => {
+      const config = { commands: { get_server_stats: 'get_server_stats' }, require_converttojson: true, powershell_wrapper: false };
+      const commandList = scripts.buildCommandList(config);
+      const entry = commandList.find((e) => e.name === 'get_server_stats');
+      const ps1Path = path.join(PROJECT_ROOT, 'scripts', 'ps1', 'get_server_stats.ps1');
+      const ps1Content = fs.readFileSync(ps1Path, 'utf8');
+      expect(entry.windows).toEqual(ps1Content);
+      expect(entry.windows).not.toMatch(/^powershell /);
+    });
+
+    test('per-command object format: powershell_wrapper=false overrides global true', () => {
+      const config = {
+        commands: { get_server_stats: { script: 'get_server_stats', powershell_wrapper: false } },
+        require_converttojson: true,
+        powershell_wrapper: true,
+      };
+      const commandList = scripts.buildCommandList(config);
+      const entry = commandList.find((e) => e.name === 'get_server_stats');
+      const ps1Path = path.join(PROJECT_ROOT, 'scripts', 'ps1', 'get_server_stats.ps1');
+      const ps1Content = fs.readFileSync(ps1Path, 'utf8');
+      expect(entry.windows).toEqual(ps1Content);
+      expect(entry.windows).not.toMatch(/^powershell /);
+    });
+
+    test('per-command object format: inherits global powershell_wrapper=true', () => {
+      const config = {
+        commands: { get_server_stats: { script: 'get_server_stats' } },
+        require_converttojson: true,
+        powershell_wrapper: true,
+      };
+      const commandList = scripts.buildCommandList(config);
+      const entry = commandList.find((e) => e.name === 'get_server_stats');
+      expect(entry.windows).toMatch(/^powershell -NonInteractive/);
+    });
+
+    test('resolveCommandSettings: string value uses globals', () => {
+      const settings = scripts.resolveCommandSettings('get_server_stats', { powershell_wrapper: true, require_converttojson: true });
+      expect(settings).toEqual({ scriptName: 'get_server_stats', powershellWrapper: true, requireConvertToJson: true });
+    });
+
+    test('resolveCommandSettings: object value with per-command override', () => {
+      const settings = scripts.resolveCommandSettings({ script: 'foo', powershell_wrapper: false }, { powershell_wrapper: true, require_converttojson: true });
+      expect(settings.powershellWrapper).toBe(false);
+      expect(settings.requireConvertToJson).toBe(true);
+    });
   });
 
   test('linux content equals bash file content (unmodified)', () => {
