@@ -12,4 +12,7 @@ module.exports = {
   },
   
   testMatch: ["**/__tests/**/*.+(ts|js|json)"],
+  // Files that manage the shared servers.json (api-endpoints, mock-mode) must
+  // run serialized to avoid concurrent read/write of the config file.
+  maxWorkers: 1,
 };

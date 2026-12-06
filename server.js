@@ -1,6 +1,10 @@
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 
+// Mock mode config
+const mockMode = process.env.MOCK_MODE === '1' || process.env.MOCK_MODE === 'true';
+const mockLatencyMs = parseInt(process.env.MOCK_LATENCY_MS, 10) || 100;
+
 // Dependencies
 const express = require('express');
 const fs = require('fs');
@@ -60,33 +64,6 @@ let allServers = [];
 let totalSites = 0;
 let siteIndexMap = {};
 
-try {
-  const configData = fs.readFileSync(serversConfigPath, 'utf8');
-  const config = JSON.parse(configData);
-
-  if (config.sites && Array.isArray(config.sites)) {
-    totalSites = config.sites.length;
-    config.sites.forEach((site, siteIdx) => {
-      if (site.servers && Array.isArray(site.servers)) {
-        site.servers.forEach(server => {
-          server.siteName = site.site.name;
-          server.siteId = site.site.id;
-          server.siteTimezone = site.site.timezone || '';
-          allServers.push(server);
-          if (!siteIndexMap[siteIdx]) {
-            siteIndexMap[siteIdx] = [];
-          }
-          siteIndexMap[siteIdx].push(server);
-        });
-      }
-    });
-  }
-  console.log(`Loaded ${allServers.length} server(s) from ${serversConfigPath}`);
-  console.log(`Total sites: ${totalSites}`);
-} catch (e) {
-  console.warn(`Could not read servers config: ${e.message}. Using empty server list.`);
-}
-
 // Load command configuration from JSON file
 const commandsConfigPath = path.join(__dirname, 'commands.json');
 let commandsConfig = {};
@@ -102,9 +79,149 @@ try {
   console.warn(`Could not read commands config: ${e.message}. Using empty commands config.`);
 }
 
+// Mock data loading
+const mockErrorsPath = path.join(__dirname, 'mock_data', 'errors.json');
+let mockErrors = [];
+try {
+  const mockErrorsData = fs.readFileSync(mockErrorsPath, 'utf8');
+  mockErrors = JSON.parse(mockErrorsData);
+  if (!Array.isArray(mockErrors)) {
+    console.warn('mock_data/errors.json is not an array — using empty list');
+    mockErrors = [];
+  }
+} catch (e) {
+  console.warn(`Could not read mock_data/errors.json: ${e.message}. Using empty mock error list.`);
+}
+
+// Load success mocks: for dirs 'ps1' and 'bash', for each *.json file
+const mockSuccessRaw = {};
+['ps1', 'bash'].forEach(dir => {
+  const mockDir = path.join(__dirname, 'mock_data', dir);
+  try {
+    const files = fs.readdirSync(mockDir);
+    files.forEach(file => {
+      if (file.endsWith('.json')) {
+        const base = file.replace(/\.json$/, '');
+        const key = `${dir}/${base}`;
+        try {
+          mockSuccessRaw[key] = fs.readFileSync(path.join(mockDir, file), 'utf8');
+        } catch (e) {
+          console.warn(`Could not read mock_data/${dir}/${file}: ${e.message}`);
+        }
+      }
+    });
+  } catch (e) {
+    console.warn(`Could not read mock_data/${dir}/: ${e.message}`);
+  }
+});
+
+// Built-in demo topology for mock mode when servers.json is missing
+const BUILT_IN_MOCK_TOPOLOGY = {
+  sites: [
+    { site: { name: 'Mock Site One', id: 'MOCK-SITE-1', timezone: 'UTC' }, servers: [
+      { name: 'WIN-MOCK-01', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'windows' },
+      { name: 'LIN-MOCK-01', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux' }
+    ]},
+    { site: { name: 'Mock Site Two', id: 'MOCK-SITE-2', timezone: 'UTC' }, servers: [
+      { name: 'WIN-MOCK-02', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'windows', mock_error: 'err_ps1_get_server_stats_script_failure' },
+      { name: 'LIN-MOCK-02', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', mock_error: 'err_bash_get_server_stats_command_not_found' },
+      { name: 'LIN-MOCK-03', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', mock_error: 'err_bash_get_server_stats_permission_denied' }
+    ]}
+  ]
+};
+
+// Extracted function for loading servers config
+function loadServersConfigFile() {
+  try {
+    const configData = fs.readFileSync(serversConfigPath, 'utf8');
+    return JSON.parse(configData);
+  } catch (e) {
+    console.warn(`Could not read servers config: ${e.message}. Using empty server list.`);
+    return null;
+  }
+}
+
+const serversConfig = loadServersConfigFile();
+
+// If mockMode and config missing, use built-in demo topology
+let configObj = serversConfig;
+if (configObj === null && mockMode) {
+  configObj = JSON.parse(JSON.stringify(BUILT_IN_MOCK_TOPOLOGY));
+  console.log('servers.json not found — MOCK MODE: using built-in demo topology (2 sites, 5 mock servers)');
+}
+
+if (configObj && configObj.sites && Array.isArray(configObj.sites)) {
+  totalSites = configObj.sites.length;
+  configObj.sites.forEach((site, siteIdx) => {
+    if (site.servers && Array.isArray(site.servers)) {
+      site.servers.forEach(server => {
+        server.siteName = site.site.name;
+        server.siteId = site.site.id;
+        server.siteTimezone = site.site.timezone || '';
+        allServers.push(server);
+        if (!siteIndexMap[siteIdx]) {
+          siteIndexMap[siteIdx] = [];
+        }
+        siteIndexMap[siteIdx].push(server);
+      });
+    }
+  });
+  console.log(`Loaded ${allServers.length} server(s) from ${serversConfigPath}`);
+  console.log(`Total sites: ${totalSites}`);
+}
+
 // Load scripts module and build command list at module top level (no race)
 const scriptLib = require('./lib/scripts');
 command_list = scriptLib.buildCommandList(commandsConfig);
+
+/**
+ * Mock resolvers — module-level functions for mock mode.
+ */
+function mockRootForPlatform(platform) { return platform === 'linux' ? 'bash' : 'ps1'; }
+
+/**
+ * Decide what the remote script "outputs" in mock mode.
+ * @returns {{output:string, stderr:string, exitCode:number}}
+ */
+function resolveMockResult(server, command) {
+  const base = (commandsConfig.commands && typeof commandsConfig.commands[command.name] === 'string')
+    ? commandsConfig.commands[command.name] : command.name;
+  const root = mockRootForPlatform(server && server.platform);
+  if (server && server.mock_error) {
+    const err = mockErrors.find(e => e.id === server.mock_error);
+    if (err) return { output: '', stderr: err.stderr, exitCode: err.exitCode || 1 };
+    console.warn(`mock_error id '${server.mock_error}' not found in mock_data/errors.json — falling back to success mock`);
+  }
+  const raw = mockSuccessRaw[`${root}/${base}`];
+  if (raw !== undefined) return { output: raw, stderr: '', exitCode: 0 };
+  console.warn(`MOCK MODE: no mock data for ${root}/${base} — simulating no output`);
+  return { output: '', stderr: '', exitCode: 0 };
+}
+
+/**
+ * Feature 5: deterministic error capture — module-level helper.
+ * Mutates the response object.
+ */
+function finalizeOutput(response, output, stderr, exitCode) {
+  let parsed = null;
+  if (output.trim()) {
+    try { parsed = JSON.parse(output); } catch (e) { parsed = null; }
+  }
+  if (parsed !== null) {
+    response.json_response = parsed;
+    response._ssh_status = true;
+  } else {
+    response._ssh_status = false;
+    response.json_response = null;
+    if (stderr.trim()) {
+      response._ssh_error = stderr.trim();
+    } else if (output.trim()) {
+      response._ssh_error = 'Output is not valid JSON';
+    } else {
+      response._ssh_error = 'No output received';
+    }
+  }
+}
 
 /**
  * Feature 1: explicit JSON format flag. All non-root endpoints require ?format=json.
@@ -188,6 +305,17 @@ function connectAndExecute(server, command, writeNDJSON, commandName, commandLis
           resolve(response);
         }
 
+        // Mock mode branch — same lifecycle, no real SSH connection
+        if (mockMode) {
+          const mock = resolveMockResult(server, command);
+          console.log(`[mock] ${server.name}: simulating remote script (exitCode=${mock.exitCode}) — no real SSH connection`);
+          setTimeout(() => {
+            finalizeOutput(response, mock.output, mock.stderr, mock.exitCode);
+            settle();
+          }, mockLatencyMs);
+          return;
+        }
+
         conn.on('ready', () => {
           console.log(`SSH Connection established to ${server.name}`);
 
@@ -213,24 +341,7 @@ function connectAndExecute(server, command, writeNDJSON, commandName, commandLis
 
             // Feature 5: deterministic error capture in stream close handler
             stream.on('close', (code, signal) => {
-              let parsed = null;
-              if (output.trim()) {
-                try { parsed = JSON.parse(output); } catch (e) { parsed = null; }
-              }
-              if (parsed !== null) {
-                response.json_response = parsed;
-                response._ssh_status = true;
-              } else {
-                response._ssh_status = false;
-                response.json_response = null;
-                if (stderr.trim()) {
-                  response._ssh_error = stderr.trim();
-                } else if (output.trim()) {
-                  response._ssh_error = 'Output is not valid JSON';
-                } else {
-                  response._ssh_error = 'No output received';
-                }
-              }
+              finalizeOutput(response, output, stderr, code);
               settle();
             });
 
@@ -578,9 +689,16 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
 
 // Start server only when run directly (testable: require('./server') gets app without starting)
 const PORT = process.env.PORT || 3000;
-if (require.main === module) {
+
+/**
+ * Module-level start function — extracted for testability.
+ */
+function startServer() {
   app.listen(PORT, () => {
     console.log(`Express.js API server running on port ${PORT}`);
+    if (mockMode) {
+      console.log('MOCK MODE enabled — responding from mock_data/ (no real SSH connections are made)');
+    }
   });
   // Feature 4: SIGINT handler closes active connections before exiting
   process.on('SIGINT', () => {
@@ -591,4 +709,6 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app, loadScripts: () => {}, getCommandList, connectAndExecute, createNDJSONWriter, requireJsonFormat, commandsConfig, getState: () => ({ allServers, totalSites, command_list, convertToJson, queueLength, serverQueueLength, activeConnections: activeClients.size }) };
+if (require.main === module) startServer();
+
+module.exports = { app, startServer, loadScripts: () => {}, getCommandList, connectAndExecute, createNDJSONWriter, requireJsonFormat, commandsConfig, getState: () => ({ allServers, totalSites, command_list, convertToJson, queueLength, serverQueueLength, mockMode, activeConnections: activeClients.size }) };

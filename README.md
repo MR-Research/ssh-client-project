@@ -223,6 +223,68 @@ Execute commands for a specific server by name within a site.
 - `format` (**required**) — Must be `json`.
 - `commandName` — Alias name looked up in `commands.json`; defaults to `'all'`. Invalid characters, reserved words, or unknown aliases yield HTTP 500.
 
+## Mock Mode
+
+Run the server against `mock_data/` fixtures instead of real SSH connections:
+
+```bash
+npm run mock
+```
+
+This sets `MOCK_MODE=1` internally and calls `startServer()` — executing the **full pipeline** (queue system, NDJSON streaming, response envelope, connection lifecycle) but responding from `mock_data/` with zero actual SSH connections.
+
+### Demo Topology (when `servers.json` is absent)
+
+The built-in demo topology creates 2 sites and 5 servers:
+
+| Site | Server | Platform | Outcome |
+|------|--------|----------|--------|
+| MOCK-SITE-1 | WIN-MOCK-01 | windows | ✅ success (ps1 mock) |
+| MOCK-SITE-1 | LIN-MOCK-01 | linux | ✅ success (bash mock) |
+| MOCK-SITE-2 | WIN-MOCK-02 | windows | ❌ script failure (err_ps1) |
+| MOCK-SITE-2 | LIN-MOCK-02 | linux | ❌ command not found, exit 127 (err_bash) |
+| MOCK-SITE-2 | LIN-MOCK-03 | linux | ❌ permission denied, exit 1 (err_bash) |
+
+### Custom servers with `mock_error`
+
+Add a `mock_error` field to any server in your `servers.json` to select an error fixture by id:
+
+```json
+{
+  "sites": [{
+    "site": { "name": "My Site", "id": "M0" },
+    "servers": [{
+      "name": "FAIL-SVR",
+      "host": "127.0.0.1",
+      "port": 22,
+      "user": "u",
+      "password": "p",
+      "mock_error": "err_bash_get_server_stats_command_not_found"
+    }]
+  }]
+}
+```
+
+### Environment Variables
+
+The `.env` file is loaded on startup. Key variables:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `MOCK_MODE` | `0` | Set to `1` or `true` to enable mock mode (also set by `npm run mock`) |
+| `MOCK_LATENCY_MS` | `100` | Simulated per-script latency in milliseconds |
+| `PORT` | `3000` | Server listen port |
+
+### Examples
+
+```bash
+# Service discovery (no mock data needed)
+curl http://localhost:3000/
+
+# Stream mock results for all servers
+curl http://localhost:3000/sites?format=json
+```
+
 ## Response Convention
 
 The API returns NDJSON chunks for each server. Each chunk follows this envelope:

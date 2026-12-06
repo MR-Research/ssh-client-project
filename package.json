@@ -4,7 +4,8 @@
   "description": "Batch remote script execution and result gathering to gather information about linux and windows in a multiple-site environment",
   "main": "index.js",
   "scripts": {
-    "test": "jest"
+    "test": "jest",
+    "mock": "node mock-server.js"
   },
   "keywords": [],
   "author": "",
