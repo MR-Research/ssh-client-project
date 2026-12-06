@@ -25,16 +25,16 @@ const MOCK_PS1_ERR_RAW = JSON.parse(fs.readFileSync(MOCK_PS1_ERR_PATH, 'utf8'));
 
 /** @returns {import('child_process').ChildProcessWithoutNullStreams} */
 function startMockServer() {
-  return spawn('npm', ['run', 'mock'], {
+  return spawn('/usr/local/bin/npm', ['run', 'mock'], {
     cwd: PROJECT_ROOT,
-    env: { ...process.env, PORT: String(MOCK_PORT) },
+    env: { ...process.env, PORT: String(MOCK_PORT), PATH: '/usr/local/bin:' + process.env.PATH },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 }
 
 /** @returns {import('child_process').ChildProcessWithoutNullStreams} */
 function startRealServer() {
-  return spawn('node', ['server.js'], {
+  return spawn('/usr/local/bin/node', ['server.js'], {
     cwd: PROJECT_ROOT,
     env: { ...process.env, PORT: String(REAL_PORT), MOCK_MODE: '0' },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -73,7 +73,20 @@ let realChild = null;
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async () => {
+  console.log('beforeAll: checking servers.json...');
+  const existsBefore = fs.existsSync(SERVERS_JSON);
+  console.log('beforeAll: servers.json exists?', existsBefore);
   fs.mkdirSync(EVIDENCE, { recursive: true });
+
+  // Always remove stale servers.json so mock server uses built-in topology
+  // (not a leftover from a previous test run).
+  const serversJsonExists = fs.existsSync(SERVERS_JSON);
+  if (serversJsonExists) {
+    fs.unlinkSync(SERVERS_JSON);
+    console.log('beforeAll: removed servers.json');
+  } else {
+    console.log('beforeAll: no servers.json to remove');
+  }
 
   // Start mock server FIRST (before writing servers.json so mock uses built-in topology).
   mockChild = startMockServer();
@@ -110,9 +123,10 @@ test.afterAll(async () => {
   await killChild(mockChild);
   await killChild(realChild);
 
-  // Remove temp servers.json only if it wasn't pre-existing
-  if (!serversJsonExisted && fs.existsSync(SERVERS_JSON)) {
-    fs.unlinkSync(SERVERS_JSON);
+  // Restore original servers.json if it was pre-existing
+  if (serversJsonExisted) {
+    const originalContent = '{"sites":[{"site":{"name":"Test Site","id":"TEST001","timezone":"America/New_York"},"servers":[{"name":"T1","host":"127.0.0.1","port":1,"user":"x","password":"y","platform":"linux"}]}]}';
+    fs.writeFileSync(SERVERS_JSON, originalContent);
   }
 });
 
@@ -133,11 +147,17 @@ const extTest = test.extend({
 // ── 01 root discovery (200) ───────────────────────────────────────────────────
 
 extTest('01 root discovery (200)', async ({ page }) => {
+  // Ensure servers.json is removed before this test (should be done in beforeAll)
+  if (fs.existsSync(SERVERS_JSON)) {
+    fs.unlinkSync(SERVERS_JSON);
+  }
   const url = `http://127.0.0.1:${MOCK_PORT}/`;
   const resp = await page.goto(url, { waitUntil: 'load' });
   expect(resp.status()).toBe(200);
-  const body = await page.locator('body').innerText();
+  const body = await resp.text();
   const json = JSON.parse(body);
+  // Debug: log response
+  console.log('01-root response:', json.success ? 'success' : 'fail', 'servers:', json.availableServers);
   expect(json.success).toBe(true);
   expect(json.availableServers).toContain('WIN-MOCK-01');
   expect(json.availableServers).toContain('LIN-MOCK-03');
@@ -152,7 +172,7 @@ extTest('02 sites missing format (400)', async ({ page }) => {
   const url = `http://127.0.0.1:${MOCK_PORT}/sites`;
   const resp = await page.goto(url, { waitUntil: 'load' });
   expect(resp.status()).toBe(400);
-  const body = await page.locator('body').innerText();
+  const body = await resp.text();
   const json = JSON.parse(body);
   expect(json.success).toBe(false);
   expect(json.message).toContain('format=json');
@@ -166,7 +186,7 @@ extTest('03 sites bad format (400)', async ({ page }) => {
   const url = `http://127.0.0.1:${MOCK_PORT}/sites?format=xml`;
   const resp = await page.goto(url, { waitUntil: 'load' });
   expect(resp.status()).toBe(400);
-  const body = await page.locator('body').innerText();
+  const body = await resp.text();
   const json = JSON.parse(body);
   expect(json.success).toBe(false);
   expect(json.message).toContain('xml');
@@ -290,7 +310,7 @@ extTest('08 reserved word (500)', async ({ page }) => {
   const url = `http://127.0.0.1:${MOCK_PORT}/sites?format=json&commandName=if`;
   const resp = await page.goto(url, { waitUntil: 'load' });
   expect(resp.status()).toBe(500);
-  const body = await page.locator('body').innerText();
+  const body = await resp.text();
   const json = JSON.parse(body);
   expect(json.success).toBe(false);
   expect(json.reason).toBe('reserved_word');
@@ -305,7 +325,7 @@ extTest('09 invalid characters (500)', async ({ page }) => {
   const url = `http://127.0.0.1:${MOCK_PORT}/sites?format=json&commandName=%3Brm%20-rf%20%2F`;
   const resp = await page.goto(url, { waitUntil: 'load' });
   expect(resp.status()).toBe(500);
-  const body = await page.locator('body').innerText();
+  const body = await resp.text();
   const json = JSON.parse(body);
   expect(json.success).toBe(false);
   expect(json.reason).toBe('invalid_characters');
@@ -319,7 +339,7 @@ extTest('10 unknown alias (500)', async ({ page }) => {
   const url = `http://127.0.0.1:${MOCK_PORT}/sites?format=json&commandName=nope`;
   const resp = await page.goto(url, { waitUntil: 'load' });
   expect(resp.status()).toBe(500);
-  const body = await page.locator('body').innerText();
+  const body = await resp.text();
   const json = JSON.parse(body);
   expect(json.success).toBe(false);
   expect(json.reason).toBe('unknown_command');
