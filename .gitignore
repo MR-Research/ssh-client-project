@@ -4,3 +4,5 @@ package-lock.json
 servers.json
 coverage/
 testserver.js
+
+test-results/

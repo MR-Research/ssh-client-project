@@ -1,0 +1,1 @@
+{"success":false,"message":"commandName 'nope' is not a known command (expected one of: get_server_stats)","reason":"unknown_command"}
