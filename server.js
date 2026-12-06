@@ -303,8 +303,9 @@ function connectAndExecute(server, command, writeNDJSON, commandName, commandLis
         let serverConfig = { ...server };
         // Determine the actual command string for this server
         const commandString = scriptLib.resolveCommandForServer(command, server);
-        // Use provided commandList, or default to [commandString] for single-chunk responses
-        const cl = commandList || [commandString];
+        // Use provided commandList (names only), or default to [command.name]
+        // commandString (full script code) is used for SSH exec but NOT exposed in response
+        const cl = commandList || [command.name];
         let response = {
           _ssh_status: false,
           _ssh_error: null,
@@ -458,7 +459,7 @@ app.get('/sites', (req, res) => {
     cmds.forEach((cmd, cmdIndex) => {
       // When in 'all' mode, each chunk gets its own command_list but keeps the overall commandName
       const execCmdName = commandName;
-      const execCmdList = isAllMode ? [resolvedCmdStrings[cmdIndex]] : resolvedCmdStrings;
+      const execCmdList = isAllMode ? [cmds[cmdIndex].name] : cmds.map(c => c.name);
 
       connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
         pending--;
@@ -501,7 +502,7 @@ app.get('/sites/site/:id', (req, res) => {
       const resolvedCmdStrings = cmds.map(cmd => scriptLib.resolveCommandForServer(cmd, server));
       cmds.forEach((cmd, cmdIndex) => {
         const execCmdName = commandName;
-        const execCmdList = isAllMode ? [resolvedCmdStrings[cmdIndex]] : resolvedCmdStrings;
+        const execCmdList = isAllMode ? [cmds[cmdIndex].name] : cmds.map(c => c.name);
 
         connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
           completed++;
@@ -535,7 +536,7 @@ app.get('/sites/site/:id', (req, res) => {
     const resolvedCmdStrings = cmds.map(cmd => scriptLib.resolveCommandForServer(cmd, siteServer));
     cmds.forEach((cmd, cmdIndex) => {
       const execCmdName = commandName;
-      const execCmdList = isAllMode ? [resolvedCmdStrings[cmdIndex]] : resolvedCmdStrings;
+      const execCmdList = isAllMode ? [cmds[cmdIndex].name] : cmds.map(c => c.name);
 
       connectAndExecute(siteServer, cmd, writer, execCmdName, execCmdList).then(() => {
         completed++;
@@ -581,7 +582,7 @@ app.get('/sites/site/:id/servers', (req, res) => {
         const resolvedCmdStrings = cmds.map(cmd => scriptLib.resolveCommandForServer(cmd, server));
         cmds.forEach((cmd, cmdIndex) => {
           const execCmdName = commandName;
-          const execCmdList = isAllMode ? [resolvedCmdStrings[cmdIndex]] : resolvedCmdStrings;
+          const execCmdList = isAllMode ? [cmds[cmdIndex].name] : cmds.map(c => c.name);
 
           connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
             completed++;
@@ -617,7 +618,7 @@ app.get('/sites/site/:id/servers', (req, res) => {
       const resolvedCmdStrings = cmds.map(cmd => scriptLib.resolveCommandForServer(cmd, server));
       cmds.forEach((cmd, cmdIndex) => {
         const execCmdName = commandName;
-        const execCmdList = isAllMode ? [resolvedCmdStrings[cmdIndex]] : resolvedCmdStrings;
+        const execCmdList = isAllMode ? [cmds[cmdIndex].name] : cmds.map(c => c.name);
 
         connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
           completed++;
@@ -666,7 +667,7 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
         const resolvedCmdStrings = cmds.map(cmd => scriptLib.resolveCommandForServer(cmd, server));
         cmds.forEach((cmd, cmdIndex) => {
           const execCmdName = commandName;
-          const execCmdList = isAllMode ? [resolvedCmdStrings[cmdIndex]] : resolvedCmdStrings;
+          const execCmdList = isAllMode ? [cmds[cmdIndex].name] : cmds.map(c => c.name);
 
           connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
             completed++;
@@ -702,7 +703,7 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
     const resolvedCmdStrings = cmds.map(cmd => scriptLib.resolveCommandForServer(cmd, server));
     cmds.forEach((cmd, cmdIndex) => {
       const execCmdName = commandName;
-      const execCmdList = isAllMode ? [resolvedCmdStrings[cmdIndex]] : resolvedCmdStrings;
+      const execCmdList = isAllMode ? [cmds[cmdIndex].name] : cmds.map(c => c.name);
 
       connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
         completed++;
