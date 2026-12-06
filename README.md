@@ -59,7 +59,7 @@ ssh-client-project/
 
 ### Environment Variables (.env)
 
-Copy `.env.example` and create a `.env` file. The variables control test execution:
+Copy `.env.example` and create a `.env` file. The server loads `.env` via an explicit path on startup (`require('dotenv').config({ path: path.join(__dirname, '.env') })`) so `QUEUE_LENGTH`, `SERVER_QUEUE_LENGTH`, and `PORT` values from `.env` apply correctly regardless of the working directory. The variables control test execution:
 
 ```
 TEST_SSH_HOST=test_ssh_host_ip
@@ -187,29 +187,41 @@ Note: `availableCommands` now returns command **names** (e.g., `["get_server_sta
 
 Run all scripts or a specified command for all servers.
 
+> **Note:** This endpoint requires the `format=json` query parameter (HTTP 400 is returned otherwise). The root endpoint (`GET /`) does not require a format flag.
+
 **Query Parameters:**
-- `command` — Specific command name to run (defaults to the value of `commands.json`'s `"default"`)
+- `format` (**required**) — Must be `json` for this endpoint.
+- `commandName` — Alias name looked up in `commands.json`'s `commands` map (never executed raw). Defaults to `'all'` (runs every configured command). Values with invalid characters, bash/PowerShell reserved words, or unknown aliases yield HTTP 500 with a `reason` field (`'invalid_characters'` | `'reserved_word'` | `'unknown_command'`).
 
 ### GET `/sites/site/:id`
 
 Execute commands for a specific site by ID (numeric index or string ID).
 
+> **Note:** Requires `format=json` (HTTP 400 otherwise).
+
 **Query Parameters:**
-- `command` — Specific command name to run
+- `format` (**required**) — Must be `json`.
+- `commandName` — Alias name looked up in `commands.json`; defaults to `'all'`. Invalid characters, reserved words, or unknown aliases yield HTTP 500.
 
 ### GET `/sites/site/:id/servers`
 
 Execute commands for all servers within a specific site.
 
+> **Note:** Requires `format=json` (HTTP 400 otherwise).
+
 **Query Parameters:**
-- `command` — Specific command name to run
+- `format` (**required**) — Must be `json`.
+- `commandName` — Alias name looked up in `commands.json`; defaults to `'all'`. Invalid characters, reserved words, or unknown aliases yield HTTP 500.
 
 ### GET `/sites/site/:id/servers/:name`
 
 Execute commands for a specific server by name within a site.
 
+> **Note:** Requires `format=json` (HTTP 400 otherwise).
+
 **Query Parameters:**
-- `command` — Specific command name to run
+- `format` (**required**) — Must be `json`.
+- `commandName` — Alias name looked up in `commands.json`; defaults to `'all'`. Invalid characters, reserved words, or unknown aliases yield HTTP 500.
 
 ## Response Convention
 
@@ -298,6 +310,9 @@ Even without `TEST_SSH_*` credentials, the suite validates:
 - **Mock data convention** — Validates both mock files contain the same keys with matching types
 - **Local bash execution** — Runs the bash stats script locally on the dev host and validates JSON parse
 - **lib/scripts.js resolution** — Checks platform-aware command resolution works correctly
+- **api-endpoints test** (`__tests__/api-endpoints.test.js`) — Validates `format=json` enforcement, `commandName` alias validation, HTTP status codes (400/500), and NDJSON output
+- **mock-data-errors test** (`__tests__/mock-data-errors.test.js`) — Validates mock error data structure and error-presentation contract
+- **dotenv-loading test** (`__tests__/dotenv-loading.test.js`) — Validates `.env` loading via explicit path and `getState` reporting
 
 ### Online Checks (SSH Credentials Required)
 
@@ -308,12 +323,13 @@ With `TEST_SSH_HOST`, `TEST_SSH_USER`, and `TEST_SSH_PASSWORD` set, the suite ad
 
 ### Mock Data
 
-The `mock_data/` directory contains expected JSON outputs for each platform:
+The `mock_data/` directory contains expected JSON outputs and error fixtures:
 
 - `mock_data/ps1/get_server_stats.json` — Expected output from the PowerShell script
 - `mock_data/bash/get_server_stats.json` — Expected output from the Bash script
+- `mock_data/errors.json` — Array of 3 mock error outputs representing distinct failure modes (PowerShell script error, bash command-not-found, bash permission denied)
 
-Both files use the same key convention:
+Both mock data files use the same key convention:
 
 ```json
 {

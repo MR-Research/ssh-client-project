@@ -1,0 +1,23 @@
+[
+  {
+    "id": "err_ps1_get_server_stats_script_failure",
+    "platform": "ps1",
+    "command": "get_server_stats",
+    "exitCode": 1,
+    "stderr": "Get-Counter : Cannot find a process with the specified name \"_Total\".\nAt C:\\Program Files\\WindowsPowerShell\\Scripts\\get_server_stats.ps1:2 char:1\n+ $cpu = (Get-Counter -Counter \"\\\\Processor(_Total)\\\\% Processor Time\" -Sampl ...\n+                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n    + CategoryInfo          : ObjectNotFound: (_Total:String) [Get-Counter], Win32Exception\n    + FullyQualifiedErrorId : CannotFindCounter,Microsoft.PowerShell.Commands.GetCounterCommand"
+  },
+  {
+    "id": "err_bash_get_server_stats_command_not_found",
+    "platform": "bash",
+    "command": "get_server_stats",
+    "exitCode": 127,
+    "stderr": "/bin/sh: 1: awk: not found"
+  },
+  {
+    "id": "err_bash_get_server_stats_permission_denied",
+    "platform": "bash",
+    "command": "get_server_stats",
+    "exitCode": 1,
+    "stderr": "get_server_stats.sh: 15: /proc/stat: Permission denied"
+  }
+]

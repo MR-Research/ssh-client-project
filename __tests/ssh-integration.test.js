@@ -446,14 +446,11 @@ describe('Platform command resolution (lib/scripts.js)', () => {
     expect(result[0].name).toBe('get_server_stats');
   });
 
-  test('getCommandList("definitely_unknown_cmd") returns fallback entry', () => {
+  test('getCommandList("definitely_unknown_cmd") returns empty array (raw fallback removed)', () => {
     const commandList = scripts.buildCommandList(commandsConfig);
     const result = scripts.getCommandList('definitely_unknown_cmd', commandList);
     expect(Array.isArray(result)).toBe(true);
-    expect(result.length).toBe(1);
-    expect(result[0].name).toBe('definitely_unknown_cmd');
-    expect(result[0].windows).toBe('definitely_unknown_cmd');
-    expect(result[0].linux).toBe(null);
+    expect(result.length).toBe(0);
   });
 
   test('resolveCommandForServer prefers platform-specific command', () => {
@@ -480,6 +477,74 @@ describe('Platform command resolution (lib/scripts.js)', () => {
     const commandList = scripts.buildCommandList(commandsConfig);
     const names = scripts.listCommandNames(commandList);
     expect(names).toEqual(['get_server_stats']);
+  });
+
+  describe('validateCommandName', () => {
+    test('valid known command', () => {
+      const result = scripts.validateCommandName('get_server_stats', commandsConfig);
+      expect(result.valid).toBe(true);
+      expect(result.scope).toBe('get_server_stats');
+    });
+
+    test('"all" returns valid with scope "all"', () => {
+      const result = scripts.validateCommandName('all', commandsConfig);
+      expect(result.valid).toBe(true);
+      expect(result.scope).toBe('all');
+    });
+
+    test('reserved word "if" is rejected', () => {
+      const result = scripts.validateCommandName('if', commandsConfig);
+      expect(result.valid).toBe(false);
+      expect(result.reason).toBe('reserved_word');
+    });
+
+    test('reserved word "IF" (uppercase) is rejected case-insensitively', () => {
+      const result = scripts.validateCommandName('IF', commandsConfig);
+      expect(result.valid).toBe(false);
+      expect(result.reason).toBe('reserved_word');
+    });
+
+    test('reserved word "foreach" is rejected', () => {
+      const result = scripts.validateCommandName('foreach', commandsConfig);
+      expect(result.valid).toBe(false);
+      expect(result.reason).toBe('reserved_word');
+    });
+
+    test('"a;b" rejected for invalid characters', () => {
+      const result = scripts.validateCommandName('a;b', commandsConfig);
+      expect(result.valid).toBe(false);
+      expect(result.reason).toBe('invalid_characters');
+    });
+
+    test('"rm -rf /" rejected for invalid characters', () => {
+      const result = scripts.validateCommandName('rm -rf /', commandsConfig);
+      expect(result.valid).toBe(false);
+      expect(result.reason).toBe('invalid_characters');
+    });
+
+    test('"$(reboot)" rejected for invalid characters', () => {
+      const result = scripts.validateCommandName('$(reboot)', commandsConfig);
+      expect(result.valid).toBe(false);
+      expect(result.reason).toBe('invalid_characters');
+    });
+
+    test('"not_a_real_command" rejected as unknown command', () => {
+      const result = scripts.validateCommandName('not_a_real_command', commandsConfig);
+      expect(result.valid).toBe(false);
+      expect(result.reason).toBe('unknown_command');
+    });
+
+    test('empty string rejected as invalid characters', () => {
+      const result = scripts.validateCommandName('', commandsConfig);
+      expect(result.valid).toBe(false);
+      expect(result.reason).toBe('invalid_characters');
+    });
+
+    test('null rejected as invalid characters', () => {
+      const result = scripts.validateCommandName(null, commandsConfig);
+      expect(result.valid).toBe(false);
+      expect(result.reason).toBe('invalid_characters');
+    });
   });
 });
 

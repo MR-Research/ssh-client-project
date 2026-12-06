@@ -1,9 +1,10 @@
-require('dotenv');
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '.env') });
 
 // Dependencies
 const express = require('express');
 const fs = require('fs');
-const path = require('path');
+
 const { Client } = require('ssh2');
 
 // Load configuration from dotenv - Queue system settings
@@ -13,6 +14,9 @@ let activeConnections = 0;
 let serverActiveConnections = 0;
 const pendingConnectionCallbacks = [];
 const pendingServerCallbacks = [];
+
+// Feature 4: Track active SSH connections for proper cleanup
+const activeClients = new Set();
 
 // Queue system: limits concurrent SSH connections to QUEUE_LENGTH
 function queueConnection() {
@@ -103,6 +107,23 @@ const scriptLib = require('./lib/scripts');
 command_list = scriptLib.buildCommandList(commandsConfig);
 
 /**
+ * Feature 1: explicit JSON format flag. All non-root endpoints require ?format=json.
+ * Returns true to proceed; writes a 400 JSON error and returns false otherwise.
+ */
+function requireJsonFormat(req, res) {
+  const format = req.query.format;
+  if (format === undefined || format === '') {
+    res.status(400).json({ success: false, message: 'Missing required query parameter: format=json' });
+    return false;
+  }
+  if (format !== 'json') {
+    res.status(400).json({ success: false, message: `Unsupported format '${format}'. Only 'json' is supported.` });
+    return false;
+  }
+  return true;
+}
+
+/**
  * Get command list entries based on scope
  * - 'all' returns all processed commands from command_list
  * - Specific scope returns the entry for that command, or a raw fallback if not found
@@ -132,6 +153,8 @@ function connectAndExecute(server, command, writeNDJSON, commandName, commandLis
     queueConnection().then(() => {
       serverQueue().then(() => {
         const conn = new Client();
+        activeClients.add(conn);
+
         let serverConfig = { ...server };
         // Determine the actual command string for this server
         const commandString = scriptLib.resolveCommandForServer(command, server);
@@ -152,6 +175,19 @@ function connectAndExecute(server, command, writeNDJSON, commandName, commandLis
           commandName: commandName || 'all'
         };
 
+        // Feature 4: single settle guard replaces all ad-hoc close/dequeue/resolve blocks
+        let settled = false;
+        function settle() {
+          if (settled) return;
+          settled = true;
+          try { conn.close(); } catch (e) { /* already closed */ }
+          activeClients.delete(conn);
+          dequeueConnection();
+          serverDequeue();
+          if (writeNDJSON) writeNDJSON(response);
+          resolve(response);
+        }
+
         conn.on('ready', () => {
           console.log(`SSH Connection established to ${server.name}`);
 
@@ -160,10 +196,7 @@ function connectAndExecute(server, command, writeNDJSON, commandName, commandLis
               console.error(`Error executing command on ${server.name}:`, err);
               response._ssh_error = err.message;
               response._ssh_status = false;
-              dequeueConnection();
-              serverDequeue();
-              if (writeNDJSON) writeNDJSON(response);
-              resolve(response);
+              settle();
               return;
             }
 
@@ -178,45 +211,51 @@ function connectAndExecute(server, command, writeNDJSON, commandName, commandLis
               stderr += data.toString();
             });
 
+            // Feature 5: deterministic error capture in stream close handler
             stream.on('close', (code, signal) => {
+              let parsed = null;
               if (output.trim()) {
-                try {
-                  response.json_response = JSON.parse(output);
-                  response._ssh_status = true;
-                } catch (e) {
-                  response._ssh_status = false;
+                try { parsed = JSON.parse(output); } catch (e) { parsed = null; }
+              }
+              if (parsed !== null) {
+                response.json_response = parsed;
+                response._ssh_status = true;
+              } else {
+                response._ssh_status = false;
+                response.json_response = null;
+                if (stderr.trim()) {
+                  response._ssh_error = stderr.trim();
+                } else if (output.trim()) {
                   response._ssh_error = 'Output is not valid JSON';
+                } else {
+                  response._ssh_error = 'No output received';
                 }
               }
+              settle();
+            });
 
-              if (!response._ssh_status && !stderr.trim() && !output.trim()) {
-                response._ssh_error = 'No output received';
-              } else if (!response._ssh_status && stderr.trim()) {
-                response._ssh_error = stderr;
-              }
-
-              dequeueConnection();
-              serverDequeue();
-              if (writeNDJSON) writeNDJSON(response);
-              resolve(response);
+            stream.on('error', (err) => {
+              console.error(`SSH Stream error on ${server.name}:`, err);
+              response._ssh_error = err.message;
+              response._ssh_status = false;
+              settle();
             });
           }).on('error', (err) => {
             console.error(`SSH Connection error to ${server.name}:`, err);
             response._ssh_error = err.message;
             response._ssh_status = false;
-            dequeueConnection();
-            serverDequeue();
-            if (writeNDJSON) writeNDJSON(response);
-            resolve(response);
+            settle();
           });
         }).on('error', (err) => {
           console.error(`SSH Client error for ${server.name}:`, err);
           response._ssh_error = err.message;
           response._ssh_status = false;
-          dequeueConnection();
-          serverDequeue();
-          if (writeNDJSON) writeNDJSON(response);
-          resolve(response);
+          settle();
+        });
+
+        conn.on('close', () => {
+          // Feature 4: connection-level close safety net (double-fire guarded by settle guard)
+          settle();
         });
 
         conn.connect({
@@ -252,8 +291,15 @@ app.get('/', (req, res) => {
 
 // GET /sites
 app.get('/sites', (req, res) => {
+  // Feature 1: require JSON format
+  if (!requireJsonFormat(req, res)) return;
+  // Feature 2: validate commandName
   const commandName = req.query.commandName || 'all';
-  const cmds = getCommandList(commandName);
+  const validation = scriptLib.validateCommandName(commandName, commandsConfig);
+  if (!validation.valid) {
+    return res.status(500).json({ success: false, message: validation.message, reason: validation.reason });
+  }
+  const cmds = getCommandList(validation.scope);
 
   res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
   const writer = createNDJSONWriter(res);
@@ -271,8 +317,8 @@ app.get('/sites', (req, res) => {
     // Resolve command strings for this specific server
     const resolvedCmdStrings = cmds.map(cmd => scriptLib.resolveCommandForServer(cmd, server));
     cmds.forEach((cmd, cmdIndex) => {
-      // When in 'all' mode, each chunk gets its own commandName and command_list
-      const execCmdName = isAllMode ? cmd.name : commandName;
+      // When in 'all' mode, each chunk gets its own command_list but keeps the overall commandName
+      const execCmdName = commandName;
       const execCmdList = isAllMode ? [resolvedCmdStrings[cmdIndex]] : resolvedCmdStrings;
 
       connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
@@ -285,6 +331,8 @@ app.get('/sites', (req, res) => {
 
 // GET /sites/site/:id
 app.get('/sites/site/:id', (req, res) => {
+  // Feature 1: require JSON format
+  if (!requireJsonFormat(req, res)) return;
   const siteId = req.params.id;
   if (!siteId) return res.status(400).json({ success: false, message: 'Site ID is required' });
 
@@ -293,8 +341,13 @@ app.get('/sites/site/:id', (req, res) => {
     const siteServers = siteIndexMap[siteIndex];
     if (siteServers && siteServers.length > 0) {
       const server = siteServers[0];
+      // Feature 2: validate commandName
       const commandName = req.query.commandName || 'all';
-      const cmds = getCommandList(commandName);
+      const validation = scriptLib.validateCommandName(commandName, commandsConfig);
+      if (!validation.valid) {
+        return res.status(500).json({ success: false, message: validation.message, reason: validation.reason });
+      }
+      const cmds = getCommandList(validation.scope);
 
       res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
       const writer = createNDJSONWriter(res);
@@ -308,7 +361,7 @@ app.get('/sites/site/:id', (req, res) => {
       // Resolve command strings for this specific server
       const resolvedCmdStrings = cmds.map(cmd => scriptLib.resolveCommandForServer(cmd, server));
       cmds.forEach((cmd, cmdIndex) => {
-        const execCmdName = isAllMode ? cmd.name : commandName;
+        const execCmdName = commandName;
         const execCmdList = isAllMode ? [resolvedCmdStrings[cmdIndex]] : resolvedCmdStrings;
 
         connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
@@ -322,8 +375,13 @@ app.get('/sites/site/:id', (req, res) => {
 
   const siteServer = allServers.find(s => s.siteId === siteId);
   if (siteServer) {
+    // Feature 2: validate commandName
     const commandName = req.query.commandName || 'all';
-    const cmds = getCommandList(commandName);
+    const validation = scriptLib.validateCommandName(commandName, commandsConfig);
+    if (!validation.valid) {
+      return res.status(500).json({ success: false, message: validation.message, reason: validation.reason });
+    }
+    const cmds = getCommandList(validation.scope);
 
     res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
     const writer = createNDJSONWriter(res);
@@ -337,7 +395,7 @@ app.get('/sites/site/:id', (req, res) => {
     // Resolve command strings for this specific server
     const resolvedCmdStrings = cmds.map(cmd => scriptLib.resolveCommandForServer(cmd, siteServer));
     cmds.forEach((cmd, cmdIndex) => {
-      const execCmdName = isAllMode ? cmd.name : commandName;
+      const execCmdName = commandName;
       const execCmdList = isAllMode ? [resolvedCmdStrings[cmdIndex]] : resolvedCmdStrings;
 
       connectAndExecute(siteServer, cmd, writer, execCmdName, execCmdList).then(() => {
@@ -353,6 +411,8 @@ app.get('/sites/site/:id', (req, res) => {
 
 // GET /sites/site/:id/servers
 app.get('/sites/site/:id/servers', (req, res) => {
+  // Feature 1: require JSON format
+  if (!requireJsonFormat(req, res)) return;
   const siteId = req.params.id;
   if (!siteId) return res.status(400).json({ success: false, message: 'Site ID is required' });
 
@@ -360,8 +420,13 @@ app.get('/sites/site/:id/servers', (req, res) => {
   if (!isNaN(siteIndex) && siteIndex >= 0 && siteIndex < totalSites) {
     const siteServers = siteIndexMap[siteIndex];
     if (siteServers && siteServers.length > 0) {
+      // Feature 2: validate commandName
       const commandName = req.query.commandName || 'all';
-      const cmds = getCommandList(commandName);
+      const validation = scriptLib.validateCommandName(commandName, commandsConfig);
+      if (!validation.valid) {
+        return res.status(500).json({ success: false, message: validation.message, reason: validation.reason });
+      }
+      const cmds = getCommandList(validation.scope);
 
       res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
       const writer = createNDJSONWriter(res);
@@ -376,7 +441,7 @@ app.get('/sites/site/:id/servers', (req, res) => {
         // Resolve command strings for this specific server
         const resolvedCmdStrings = cmds.map(cmd => scriptLib.resolveCommandForServer(cmd, server));
         cmds.forEach((cmd, cmdIndex) => {
-          const execCmdName = isAllMode ? cmd.name : commandName;
+          const execCmdName = commandName;
           const execCmdList = isAllMode ? [resolvedCmdStrings[cmdIndex]] : resolvedCmdStrings;
 
           connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
@@ -391,8 +456,13 @@ app.get('/sites/site/:id/servers', (req, res) => {
 
   const siteServers = allServers.filter(s => s.siteId === siteId);
   if (siteServers.length > 0) {
+    // Feature 2: validate commandName
     const commandName = req.query.commandName || 'all';
-    const cmds = getCommandList(commandName);
+    const validation = scriptLib.validateCommandName(commandName, commandsConfig);
+    if (!validation.valid) {
+      return res.status(500).json({ success: false, message: validation.message, reason: validation.reason });
+    }
+    const cmds = getCommandList(validation.scope);
 
     res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
     const writer = createNDJSONWriter(res);
@@ -407,7 +477,7 @@ app.get('/sites/site/:id/servers', (req, res) => {
       // Resolve command strings for this specific server
       const resolvedCmdStrings = cmds.map(cmd => scriptLib.resolveCommandForServer(cmd, server));
       cmds.forEach((cmd, cmdIndex) => {
-        const execCmdName = isAllMode ? cmd.name : commandName;
+        const execCmdName = commandName;
         const execCmdList = isAllMode ? [resolvedCmdStrings[cmdIndex]] : resolvedCmdStrings;
 
         connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
@@ -424,6 +494,8 @@ app.get('/sites/site/:id/servers', (req, res) => {
 
 // GET /sites/site/:id/servers/:name
 app.get('/sites/site/:id/servers/:name', (req, res) => {
+  // Feature 1: require JSON format
+  if (!requireJsonFormat(req, res)) return;
   const siteId = req.params.id;
   const serverName = req.params.name;
   if (!siteId) return res.status(400).json({ success: false, message: 'Site ID is required' });
@@ -434,8 +506,13 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
     if (siteServers) {
       const server = siteServers.find(s => s.name === serverName);
       if (server) {
+        // Feature 2: validate commandName
         const commandName = req.query.commandName || 'all';
-        const cmds = getCommandList(commandName);
+        const validation = scriptLib.validateCommandName(commandName, commandsConfig);
+        if (!validation.valid) {
+          return res.status(500).json({ success: false, message: validation.message, reason: validation.reason });
+        }
+        const cmds = getCommandList(validation.scope);
 
         res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
         const writer = createNDJSONWriter(res);
@@ -449,7 +526,7 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
         // Resolve command strings for this specific server
         const resolvedCmdStrings = cmds.map(cmd => scriptLib.resolveCommandForServer(cmd, server));
         cmds.forEach((cmd, cmdIndex) => {
-          const execCmdName = isAllMode ? cmd.name : commandName;
+          const execCmdName = commandName;
           const execCmdList = isAllMode ? [resolvedCmdStrings[cmdIndex]] : resolvedCmdStrings;
 
           connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
@@ -465,8 +542,13 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
   const siteServers = allServers.filter(s => s.siteId === siteId);
   const server = siteServers.find(s => s.name === serverName);
   if (server) {
+    // Feature 2: validate commandName
     const commandName = req.query.commandName || 'all';
-    const cmds = getCommandList(commandName);
+    const validation = scriptLib.validateCommandName(commandName, commandsConfig);
+    if (!validation.valid) {
+      return res.status(500).json({ success: false, message: validation.message, reason: validation.reason });
+    }
+    const cmds = getCommandList(validation.scope);
 
     res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
     const writer = createNDJSONWriter(res);
@@ -480,7 +562,7 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
     // Resolve command strings for this specific server
     const resolvedCmdStrings = cmds.map(cmd => scriptLib.resolveCommandForServer(cmd, server));
     cmds.forEach((cmd, cmdIndex) => {
-      const execCmdName = isAllMode ? cmd.name : commandName;
+      const execCmdName = commandName;
       const execCmdList = isAllMode ? [resolvedCmdStrings[cmdIndex]] : resolvedCmdStrings;
 
       connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
@@ -500,10 +582,13 @@ if (require.main === module) {
   app.listen(PORT, () => {
     console.log(`Express.js API server running on port ${PORT}`);
   });
+  // Feature 4: SIGINT handler closes active connections before exiting
   process.on('SIGINT', () => {
     console.log('Shutting down Express.js API server');
+    for (const c of activeClients) { try { c.close(); } catch (e) {} }
+    activeClients.clear();
     process.exit(0);
   });
 }
 
-module.exports = { app, loadScripts: () => {}, getCommandList, connectAndExecute, createNDJSONWriter, commandsConfig, getState: () => ({ allServers, totalSites, command_list, convertToJson }) };
+module.exports = { app, loadScripts: () => {}, getCommandList, connectAndExecute, createNDJSONWriter, requireJsonFormat, commandsConfig, getState: () => ({ allServers, totalSites, command_list, convertToJson, queueLength, serverQueueLength, activeConnections: activeClients.size }) };
