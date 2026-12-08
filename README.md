@@ -99,7 +99,9 @@ SERVER_QUEUE_LENGTH=3
 
 ### servers.json
 
-Server configuration defining sites and their servers. **Gitignored** — each user provides their own.
+Server configuration defining sites and their servers. **Gitignored** — copy `servers.json.example` as a starting template.
+
+> **Mock mode:** When the file is absent, `npm run mock` uses a built-in demo topology (2 sites, 5 servers) so the full pipeline runs out of the box.
 
 ```json
 {
