@@ -1,0 +1,62 @@
+{
+  "sites": [
+    {
+      "site": {
+        "name": "Example Datacenter — US East",
+        "id": "US-EAST",
+        "timezone": "America/New_York"
+      },
+      "servers": [
+        {
+          "name": "WIN-APP-01",
+          "host": "192.168.1.10",
+          "port": 22,
+          "user": "Administrator",
+          "password": "your-password-here",
+          "platform": "windows"
+        },
+        {
+          "name": "LIN-DB-01",
+          "host": "192.168.1.20",
+          "port": 22,
+          "user": "root",
+          "password": "your-password-here",
+          "platform": "linux"
+        },
+        {
+          "name": "LIN-APP-01",
+          "host": "192.168.1.30",
+          "port": 2222,
+          "user": "deploy",
+          "password": "your-password-here",
+          "platform": "linux"
+        }
+      ]
+    },
+    {
+      "site": {
+        "name": "Example Datacenter — EU West",
+        "id": "EU-WEST",
+        "timezone": "Europe/Dublin"
+      },
+      "servers": [
+        {
+          "name": "WIN-APP-02",
+          "host": "10.0.0.50",
+          "port": 22,
+          "user": "Administrator",
+          "password": "your-password-here",
+          "platform": "windows"
+        },
+        {
+          "name": "LIN-DB-02",
+          "host": "10.0.0.60",
+          "port": 22,
+          "user": "root",
+          "password": "your-password-here",
+          "platform": "linux"
+        }
+      ]
+    }
+  ]
+}
