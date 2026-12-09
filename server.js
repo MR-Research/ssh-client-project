@@ -451,8 +451,9 @@ app.get('/sites', (req, res) => {
   const writer = createNDJSONWriter(res);
 
   execPlan.forEach(({server, cmd, allowed}) => {
-    const execCmdName = commandName;
-    const execCmdList = isAllMode ? [cmd.name] : cmds.map(c => c.name);
+    const allAllowedForServer = cmds.filter(c => scriptLib.validateCommandAccess(c.name, server._hierarchy, commandsConfig).allowed).map(c => c.name);
+    const execCmdName = isAllMode ? cmd.name : commandName;
+    const execCmdList = isAllMode ? allAllowedForServer : cmds.map(c => c.name);
     if (!allowed) {
       writer({
         _ssh_status: false,
@@ -503,8 +504,9 @@ app.get('/sites/site/:id', (req, res) => {
 
       cmds.forEach(cmd => {
         const access = scriptLib.validateCommandAccess(cmd.name, server._hierarchy, commandsConfig);
-        const execCmdName = commandName;
-        const execCmdList = isAllMode ? [cmd.name] : cmds.map(c => c.name);
+        const allAllowedForServer = cmds.filter(c => scriptLib.validateCommandAccess(c.name, server._hierarchy, commandsConfig).allowed).map(c => c.name);
+        const execCmdName = isAllMode ? cmd.name : commandName;
+        const execCmdList = isAllMode ? allAllowedForServer : cmds.map(c => c.name);
         if (!access.allowed) {
           writer({
             _ssh_status: false,
@@ -547,8 +549,9 @@ app.get('/sites/site/:id', (req, res) => {
 
     cmds.forEach(cmd => {
       const access = scriptLib.validateCommandAccess(cmd.name, siteServer._hierarchy, commandsConfig);
-      const execCmdName = commandName;
-      const execCmdList = isAllMode ? [cmd.name] : cmds.map(c => c.name);
+      const allAllowedForServer = cmds.filter(c => scriptLib.validateCommandAccess(c.name, siteServer._hierarchy, commandsConfig).allowed).map(c => c.name);
+      const execCmdName = isAllMode ? cmd.name : commandName;
+      const execCmdList = isAllMode ? allAllowedForServer : cmds.map(c => c.name);
       if (!access.allowed) {
         writer({
           _ssh_status: false,
@@ -610,8 +613,9 @@ app.get('/sites/site/:id/servers', (req, res) => {
       const writer = createNDJSONWriter(res);
 
       execPlan.forEach(({server, cmd, allowed}) => {
-        const execCmdName = commandName;
-        const execCmdList = isAllMode ? [cmd.name] : cmds.map(c => c.name);
+        const allAllowedForServer = cmds.filter(c => scriptLib.validateCommandAccess(c.name, server._hierarchy, commandsConfig).allowed).map(c => c.name);
+        const execCmdName = isAllMode ? cmd.name : commandName;
+        const execCmdList = isAllMode ? allAllowedForServer : cmds.map(c => c.name);
         if (!allowed) {
           writer({
             _ssh_status: false,
@@ -662,8 +666,9 @@ app.get('/sites/site/:id/servers', (req, res) => {
     const writer = createNDJSONWriter(res);
 
     execPlan.forEach(({server, cmd, allowed}) => {
-      const execCmdName = commandName;
-      const execCmdList = isAllMode ? [cmd.name] : cmds.map(c => c.name);
+      const allAllowedForServer = cmds.filter(c => scriptLib.validateCommandAccess(c.name, server._hierarchy, commandsConfig).allowed).map(c => c.name);
+      const execCmdName = isAllMode ? cmd.name : commandName;
+      const execCmdList = isAllMode ? allAllowedForServer : cmds.map(c => c.name);
       if (!allowed) {
         writer({
           _ssh_status: false,
@@ -720,8 +725,9 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
 
         cmds.forEach(cmd => {
           const access = scriptLib.validateCommandAccess(cmd.name, server._hierarchy, commandsConfig);
-          const execCmdName = commandName;
-          const execCmdList = isAllMode ? [cmd.name] : cmds.map(c => c.name);
+          const allAllowedForServer = cmds.filter(c => scriptLib.validateCommandAccess(c.name, server._hierarchy, commandsConfig).allowed).map(c => c.name);
+          const execCmdName = isAllMode ? cmd.name : commandName;
+          const execCmdList = isAllMode ? allAllowedForServer : cmds.map(c => c.name);
           if (!access.allowed) {
             writer({
               _ssh_status: false,
@@ -766,8 +772,9 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
 
     cmds.forEach(cmd => {
       const access = scriptLib.validateCommandAccess(cmd.name, server._hierarchy, commandsConfig);
-      const execCmdName = commandName;
-      const execCmdList = isAllMode ? [cmd.name] : cmds.map(c => c.name);
+      const allAllowedForServer = cmds.filter(c => scriptLib.validateCommandAccess(c.name, server._hierarchy, commandsConfig).allowed).map(c => c.name);
+      const execCmdName = isAllMode ? cmd.name : commandName;
+      const execCmdList = isAllMode ? allAllowedForServer : cmds.map(c => c.name);
       if (!access.allowed) {
         writer({
           _ssh_status: false,

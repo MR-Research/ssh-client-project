@@ -241,9 +241,9 @@ extTest('04 sites all-mock NDJSON (200)', async ({ page }) => {
 
   expect(errorTexts).toEqual(expectedErrors);
 
-  // Every chunk should have commandName 'all'
+  // Every chunk should have commandName = specific command (not 'all')
   for (const ch of chunks) {
-    expect(ch.commandName).toBe('all');
+    expect(ch.commandName).toBe('get_server_stats');
   }
 
   await shot(page, '04-all-mock');

@@ -1,1 +1,1 @@
-{"_ssh_status":false,"_ssh_error":"connect ECONNREFUSED 127.0.0.1:1","server":{"host":"127.0.0.1","port":1,"user":"x","name":"RS1","platform":"linux"},"command_list":["get_server_stats"],"json_response":null,"commandName":"all"}
+{"_ssh_status":false,"_ssh_error":"connect ECONNREFUSED 127.0.0.1:1","server":{"host":"127.0.0.1","port":1,"user":"x","name":"RS1","platform":"linux"},"command_list":["get_server_stats"],"json_response":null,"commandName":"get_server_stats"}

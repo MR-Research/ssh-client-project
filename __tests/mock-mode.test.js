@@ -338,9 +338,10 @@ describe('API-level (test fixture topology)', () => {
         expect(failStderrs.has(s)).toBe(true);
       }
 
-      // Every chunk: commandName === 'all', envelope keys intact
+      // Every chunk: commandName is the specific command, envelope keys intact
       for (const r of results) {
-        expect(r.commandName).toBe('all');
+        expect(r.commandName).toBe('get_server_stats');
+        expect(r.command_list).toEqual(['get_server_stats']);
         expect(Object.keys(r).sort()).toEqual(
           ['_ssh_error', '_ssh_status', 'commandName', 'command_list', 'json_response', 'server']
         );
