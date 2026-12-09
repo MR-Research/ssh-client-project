@@ -1,4 +1,7 @@
 #!/bin/bash
+# Force C locale so awk/printf always use '.' as decimal separator
+# (prevents '61,31' on pt_BR/de_DE systems which would break JSON parsing)
+export LC_ALL=C
 # get_server_stats.sh — Linux server stats (CPU, RAM, uptime)
 #
 # Bash equivalent of scripts/ps1/get_server_stats.ps1.
