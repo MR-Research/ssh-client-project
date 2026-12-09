@@ -323,19 +323,41 @@ function createSummarizeWriter(res, windowMs, totalExpected) {
   return function writeNDJSON(result) {
     received++;
 
-    // Merge this result into the grouped structure.
-    const cmd = result.commandName;
-    const platform = result.server ? result.server.platform : 'unknown';
+    // Group by each property (metric) of the parsed command result rather than a
+    // fixed commandName/platform nesting. Every key in json_response becomes its
+    // own group; the per-server value lives under server →Host— Name under `name`.
+    //
+    //   { [metric]: { [host]: { [platform]: { name, value, _ssh_status, _ssh_error } } } }
+    //
+    // When json_response is null (error / no output), there are no per-metric keys,
+    // so a single "error" group records the reason keyed by host.
     const host = result.server ? result.server.host : 'unknown';
+    const platform = result.server ? result.server.platform : 'unknown';
     const name = result.server ? (result.server.name || '') : '';
-    if (!aggregate[cmd]) aggregate[cmd] = {};
-    if (!aggregate[cmd][platform]) aggregate[cmd][platform] = { json_response: {} };
-    aggregate[cmd][platform].json_response[host] = {
-      name: name,
-      json_response: result.json_response,
-      _ssh_status: result._ssh_status,
-      _ssh_error: result._ssh_error
-    };
+
+    const jr = result.json_response;
+    if (jr && typeof jr === 'object' && !Array.isArray(jr)) {
+      for (const metric of Object.keys(jr)) {
+        if (!aggregate[metric]) aggregate[metric] = {};
+        if (!aggregate[metric][host]) aggregate[metric][host] = {};
+        aggregate[metric][host][platform] = {
+          name: name,
+          value: jr[metric],
+          _ssh_status: result._ssh_status,
+          _ssh_error: result._ssh_error
+        };
+      }
+    } else if (!result._ssh_status || result.json_response === null) {
+      // No metrics available (failed / unauthorized / non-JSON output).
+      aggregate.error = aggregate.error || {};
+      aggregate.error[host] = aggregate.error[host] || {};
+      aggregate.error[host][platform] = {
+        name: name,
+        value: null,
+        _ssh_status: result._ssh_status,
+        _ssh_error: result._ssh_error
+      };
+    }
 
     // Batch timing: open a window on the first result, flush when it elapses.
     if (windowStart === null) {
