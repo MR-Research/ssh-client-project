@@ -99,6 +99,7 @@ SERVER_QUEUE_LENGTH=3
 | `MOCK_LATENCY_MS` | `100` | Simulated per-script latency in mock mode |
 | `QUEUE_LENGTH` | `5` | Max simultaneous SSH connections |
 | `SERVER_QUEUE_LENGTH` | `3` | Max concurrent server processing |
+| `SUMMARIZE_WINDOW_MS` | `500` | Batch window for `?summarize=true` (ms) — results arriving within this window are aggregated into one NDJSON line |
 
 ### servers.json
 
@@ -332,6 +333,35 @@ Each chunk envelope:
 | `commandName` | The alias used in the request (or `"all"`) |
 
 > **Security:** `command_list` contains only the script *name*. The actual script body is sent to the remote server internally via `conn.exec()` but is never exposed in API responses.
+
+## Summarize Mode (`?summarize=true`)
+
+Add `?summarize=true` to any execution endpoint to get **aggregated** results instead of one NDJSON line per server.
+
+**Grouping convention** — results are nested by:
+```
+commandName
+└─ platform
+   └─ json_response
+      └─ <host>  →  { name, json_response, _ssh_status, _ssh_error }
+```
+
+Example (`/sites?format=json&commandName=get_server_stats&summarize=true`):
+```json
+{"get_server_stats":{"linux":{"json_response":{"10.0.0.50":{"name":"LINUX-50","json_response":{"CPU Usage (%)":"6.9 %",...},"_ssh_status":true,"_ssh_error":null}}},"windows":{"json_response":{"10.0.0.215":{"name":"WIN-215","json_response":{...},"_ssh_status":true,"_ssh_error":null}}}}}
+```
+
+**Incremental snapshots + time-window batching.** Because NDJSON streams, `summarize=true` emits *snapshots* — each NDJSON line is the **full aggregate of everything received so far** (the last line is the complete result). To cut bandwidth and round-trips, results that arrive within a configurable window (`SUMMARIZE_WINDOW_MS`, default `500`) are held in a queue and flushed as **one** snapshot when the window elapses, rather than one line per result. The final result always flushes immediately (no waiting out the window).
+
+**`summarize=false`** (the default, or when the param is omitted) is unchanged: one NDJSON line per server result, emitted as each is obtained, with no batching.
+
+| Endpoint | `summarize` support |
+|----------|--------------------|
+| `GET /sites` | ✅ |
+| `GET /sites/site/:id` | ✅ |
+| `GET /sites/site/:id/servers` | ✅ |
+| `GET /sites/site/:id/servers/:name` | ✅ |
+| `GET /` (root) | — (already a summary) |
 
 ## Mock Mode
 

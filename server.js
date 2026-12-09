@@ -5,6 +5,10 @@ require('dotenv').config({ path: path.join(__dirname, '.env') });
 const mockMode = process.env.MOCK_MODE === '1' || process.env.MOCK_MODE === 'true';
 const mockLatencyMs = parseInt(process.env.MOCK_LATENCY_MS, 10) || 100;
 
+// Summarize mode: time window (ms) used to batch results that arrive close
+// together into a single aggregated NDJSON line. Reduces bandwidth / round-trips.
+const summarizeWindowMs = parseInt(process.env.SUMMARIZE_WINDOW_MS, 10) || 500;
+
 // Dependencies
 const express = require('express');
 const fs = require('fs');
@@ -273,6 +277,81 @@ function createNDJSONWriter(res) {
 }
 
 /**
+ * Summarize-mode NDJSON writer.
+ *
+ * Instead of emitting one NDJSON line per server result, it AGGREGATES results
+ * into a grouped structure and emits an INCREMENTAL snapshot (the full aggregate
+ * of everything received so far) — one NDJSON line per "batch".
+ *
+ * Grouping convention:
+ *   { [commandName]: { [platform]: { json_response: { [host]: { name, json_response, _ssh_status, _ssh_error } } } } }
+ *
+ * Batching: results that arrive within `windowMs` of the first result in a batch
+ * are collected, then a single aggregated snapshot is emitted when the window
+ * elapses (or immediately when all expected results have arrived). This reduces
+ * bandwidth and the number of NDJSON lines the client must process.
+ *
+ * NOTE: this writer does NOT call res.end(). The owning endpoint's pending/completed
+ * counter ends the response. The final aggregated snapshot is emitted synchronously
+ * when the last expected result arrives, which occurs just before that res.end().
+ *
+ * @param {object} res - Express response
+ * @param {number} windowMs - batch time window in ms
+ * @param {number} totalExpected - total number of results expected (drives end())
+ */
+function createSummarizeWriter(res, windowMs, totalExpected) {
+  const aggregate = {};
+  let received = 0;
+  let windowStart = null;
+  let timer = null;
+
+  function emit() {
+    // Incremental snapshot: full aggregate of all results received so far.
+    res.write(JSON.stringify(aggregate) + '\n');
+  }
+
+  function flush() {
+    timer = null;
+    windowStart = null;
+    // Emit the incremental aggregate snapshot. The ENDPOINT's own pending/completed
+    // counter drives res.end() — we deliberately do NOT end the response here. The
+    // final snapshot is emitted synchronously on the last result, which always happens
+    // before the endpoint's res.end(), so no data is lost.
+    emit();
+  }
+
+  return function writeNDJSON(result) {
+    received++;
+
+    // Merge this result into the grouped structure.
+    const cmd = result.commandName;
+    const platform = result.server ? result.server.platform : 'unknown';
+    const host = result.server ? result.server.host : 'unknown';
+    const name = result.server ? (result.server.name || '') : '';
+    if (!aggregate[cmd]) aggregate[cmd] = {};
+    if (!aggregate[cmd][platform]) aggregate[cmd][platform] = { json_response: {} };
+    aggregate[cmd][platform].json_response[host] = {
+      name: name,
+      json_response: result.json_response,
+      _ssh_status: result._ssh_status,
+      _ssh_error: result._ssh_error
+    };
+
+    // Batch timing: open a window on the first result, flush when it elapses.
+    if (windowStart === null) {
+      windowStart = Date.now();
+      timer = setTimeout(flush, windowMs);
+    }
+    // If this was the last expected result, don't make the client wait out the
+    // full window — flush immediately.
+    if (received >= totalExpected) {
+      if (timer) { clearTimeout(timer); timer = null; }
+      flush();
+    }
+  };
+}
+
+/**
  * Connect to an SSH server and execute a command
  * Uses connection and server queues to limit concurrency
  * command: an entry object {name, windows, linux}
@@ -448,7 +527,10 @@ app.get('/sites', (req, res) => {
   if (pending === 0) { res.end(); return; }
 
   res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
-  const writer = createNDJSONWriter(res);
+  const summarize = req.query.summarize === 'true';
+  const writer = summarize
+    ? createSummarizeWriter(res, summarizeWindowMs, pending)
+    : createNDJSONWriter(res);
 
   execPlan.forEach(({server, cmd, allowed}) => {
     const allAllowedForServer = cmds.filter(c => scriptLib.validateCommandAccess(c.name, server._hierarchy, commandsConfig).allowed).map(c => c.name);
@@ -498,7 +580,10 @@ app.get('/sites/site/:id', (req, res) => {
       if (cmds.length === 0) { res.end(); return; }
 
       res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
-      const writer = createNDJSONWriter(res);
+      const summarize = req.query.summarize === 'true';
+      const writer = summarize
+        ? createSummarizeWriter(res, summarizeWindowMs, cmds.length)
+        : createNDJSONWriter(res);
       let completed = 0;
       const pending = cmds.length;
 
@@ -543,7 +628,10 @@ app.get('/sites/site/:id', (req, res) => {
     if (cmds.length === 0) { res.end(); return; }
 
     res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
-    const writer = createNDJSONWriter(res);
+    const summarize = req.query.summarize === 'true';
+    const writer = summarize
+      ? createSummarizeWriter(res, summarizeWindowMs, cmds.length)
+      : createNDJSONWriter(res);
     let completed = 0;
     const pending = cmds.length;
 
@@ -610,7 +698,10 @@ app.get('/sites/site/:id/servers', (req, res) => {
       if (pending === 0) { res.end(); return; }
 
       res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
-      const writer = createNDJSONWriter(res);
+      const summarize = req.query.summarize === 'true';
+      const writer = summarize
+        ? createSummarizeWriter(res, summarizeWindowMs, pending)
+        : createNDJSONWriter(res);
 
       execPlan.forEach(({server, cmd, allowed}) => {
         const allAllowedForServer = cmds.filter(c => scriptLib.validateCommandAccess(c.name, server._hierarchy, commandsConfig).allowed).map(c => c.name);
@@ -663,7 +754,10 @@ app.get('/sites/site/:id/servers', (req, res) => {
     if (pending === 0) { res.end(); return; }
 
     res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
-    const writer = createNDJSONWriter(res);
+    const summarize = req.query.summarize === 'true';
+    const writer = summarize
+      ? createSummarizeWriter(res, summarizeWindowMs, pending)
+      : createNDJSONWriter(res);
 
     execPlan.forEach(({server, cmd, allowed}) => {
       const allAllowedForServer = cmds.filter(c => scriptLib.validateCommandAccess(c.name, server._hierarchy, commandsConfig).allowed).map(c => c.name);
@@ -719,7 +813,10 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
         if (cmds.length === 0) { res.end(); return; }
 
         res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
-        const writer = createNDJSONWriter(res);
+        const summarize = req.query.summarize === 'true';
+        const writer = summarize
+          ? createSummarizeWriter(res, summarizeWindowMs, cmds.length)
+          : createNDJSONWriter(res);
         let completed = 0;
         const pending = cmds.length;
 
@@ -766,7 +863,10 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
     if (cmds.length === 0) { res.end(); return; }
 
     res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
-    const writer = createNDJSONWriter(res);
+    const summarize = req.query.summarize === 'true';
+    const writer = summarize
+      ? createSummarizeWriter(res, summarizeWindowMs, cmds.length)
+      : createNDJSONWriter(res);
     let completed = 0;
     const pending = cmds.length;
 
@@ -833,4 +933,4 @@ function parseNDJSONWire(raw) {
 
 if (require.main === module) startServer();
 
-module.exports = { app, startServer, loadScripts: () => {}, getCommandList, connectAndExecute, createNDJSONWriter, requireJsonFormat, commandsConfig, getState: () => ({ allServers, totalSites, command_list, convertToJson, queueLength, serverQueueLength, mockMode, activeConnections: activeClients.size }), MOCK_ERROR_RE, parseNDJSONWire, getMockErrors: () => mockErrors, getMockSuccessKeys: () => Object.keys(mockSuccessRaw) };
+module.exports = { app, startServer, loadScripts: () => {}, getCommandList, connectAndExecute, createNDJSONWriter, createSummarizeWriter, requireJsonFormat, commandsConfig, summarizeWindowMs, getState: () => ({ allServers, totalSites, command_list, convertToJson, queueLength, serverQueueLength, mockMode, summarizeWindowMs, activeConnections: activeClients.size }), MOCK_ERROR_RE, parseNDJSONWire, getMockErrors: () => mockErrors, getMockSuccessKeys: () => Object.keys(mockSuccessRaw) };
