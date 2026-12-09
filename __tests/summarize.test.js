@@ -39,7 +39,7 @@ describe('createSummarizeWriter (unit)', () => {
     return {
       _ssh_status: ok,
       _ssh_error: ok ? null : 'boom',
-      server: { host, port: 22, user: 'u', name, platform },
+      server: { host, port: 22, user: 'u', name, platform, site: 'TestSite' },
       command_list: ['get_server_stats'],
       json_response: ok ? { metric: name } : null,
       commandName: 'get_server_stats',
@@ -73,10 +73,12 @@ describe('createSummarizeWriter (unit)', () => {
     // one snapshot containing both (the 3rd is still pending)
     expect(res.writes.length).toBe(1);
     const agg = JSON.parse(res.writes[0]);
-    expect(Object.keys(agg).sort()).toEqual(['metric']);
-    expect(Object.keys(agg.metric).sort()).toEqual(['10.0.0.1', '10.0.0.2']);
-    expect(agg.metric['10.0.0.1'].linux).toBeDefined();
-    expect(agg.metric['10.0.0.2'].linux).toBeDefined();
+    // command → platform → host; 'metric' is the key inside json_response
+    expect(Object.keys(agg)).toEqual(['get_server_stats']);
+    expect(Object.keys(agg.get_server_stats)).toEqual(['linux']);
+    expect(Object.keys(agg.get_server_stats.linux).sort()).toEqual(['10.0.0.1', '10.0.0.2']);
+    expect(agg.get_server_stats.linux['10.0.0.1'].json_response).toEqual({ metric: 'A' });
+    expect(agg.get_server_stats.linux['10.0.0.2'].json_response).toEqual({ metric: 'B' });
     expect(res.ended).toBe(false); // writer must not end the response
   });
 
@@ -89,30 +91,29 @@ describe('createSummarizeWriter (unit)', () => {
     jest.advanceTimersByTime(50); // flush window 2
     writer(mkResult('C', '10.0.0.3', 'linux')); // 3rd = total → immediate final flush
     expect(res.writes.length).toBe(3);
-    // each snapshot is cumulative
+    // each snapshot is cumulative (count hosts under linux)
     const counts = res.writes.map(w => {
       const agg = JSON.parse(w);
-      return Object.keys(agg.metric).length;
+      return Object.keys(agg.get_server_stats.linux).length;
     });
     expect(counts).toEqual([1, 2, 3]);
     // final snapshot has everything
     const final = JSON.parse(res.writes[2]);
-    expect(Object.keys(final.metric).sort()).toEqual(['10.0.0.1', '10.0.0.2', '10.0.0.3']);
+    expect(Object.keys(final.get_server_stats.linux).sort()).toEqual(['10.0.0.1', '10.0.0.2', '10.0.0.3']);
   });
 
-  test('grouping structure: metric → host → platform → {name, value, _ssh_status, _ssh_error}', () => {
+  test('grouping structure: command → platform → host → {site, _ssh_status, _ssh_error, json_response: {metric: value}}', () => {
     const res = makeRes();
     const writer = serverMod.createSummarizeWriter(res, 100, 1);
     writer(mkResult('WINX', '192.168.0.5', 'windows'));
     jest.advanceTimersByTime(100);
     const agg = JSON.parse(res.writes[0]);
-    // the sole json_response key ('metric') is now a top-level grouping key
-    expect(Object.keys(agg).sort()).toEqual(['metric']);
-    expect(agg.metric['192.168.0.5'].windows).toEqual({
-      name: 'WINX',
-      value: 'WINX',
+    expect(Object.keys(agg)).toEqual(['get_server_stats']);
+    expect(agg.get_server_stats.windows['192.168.0.5']).toEqual({
+      site: 'TestSite',
       _ssh_status: true,
       _ssh_error: null,
+      json_response: { metric: 'WINX' },
     });
   });
 
@@ -122,10 +123,11 @@ describe('createSummarizeWriter (unit)', () => {
     writer(mkResult('LINX', '10.0.0.9', 'linux', false));
     jest.advanceTimersByTime(100);
     const agg = JSON.parse(res.writes[0]);
-    // no metrics available (json_response null) → goes under the 'error' group
-    expect(agg.error['10.0.0.9'].linux.name).toBe('LINX');
-    expect(agg.error['10.0.0.9'].linux._ssh_error).toBe('boom');
-    expect(agg.error['10.0.0.9'].linux.value).toBeNull();
+    // no usable metrics → '_error' metric key holds the reason under the host
+    const lin = agg.get_server_stats.linux['10.0.0.9'];
+    expect(lin).toBeDefined();
+    expect(lin._ssh_error).toBe('boom');
+    expect(lin.json_response._error).toBe('boom');
   });
 
   test('the final result flushes synchronously (no leftover window wait)', () => {
@@ -136,7 +138,8 @@ describe('createSummarizeWriter (unit)', () => {
     writer(mkResult('B', '10.0.0.2', 'linux'));
     expect(res.writes.length).toBe(1); // flushed without waiting 1000ms
     const agg = JSON.parse(res.writes[0]);
-    expect(Object.keys(agg.metric)).toHaveLength(2);
+    expect(Object.keys(agg.get_server_stats.linux)).toHaveLength(2);
+    expect(agg.get_server_stats.linux['10.0.0.1'].json_response).toEqual({ metric: 'A' });
   });
 });
 
@@ -212,33 +215,40 @@ describe('endpoints with ?summarize (integration, mock mode)', () => {
     expect(objs.map((o) => o.server.name).sort()).toEqual(['LIN-B', 'WIN-A']);
   });
 
-  test('summarize=true → aggregated, grouped by metric→host→platform', async () => {
+  test('summarize=true → aggregated, grouped by command→platform→host', async () => {
     const { status, body } = await get('/sites?format=json&commandName=get_server_stats&summarize=true');
     expect(status).toBe(200);
     const lines = body.split('\n').filter(Boolean);
     expect(lines.length).toBeGreaterThanOrEqual(1);
     const final = JSON.parse(lines[lines.length - 1]); // last = complete aggregate
 
-    // top-level keys are the metrics from the parsed output, NOT 'get_server_stats'
-    expect(final['get_server_stats']).toBeUndefined();
-    expect(final['CPU Usage (%)']).toBeDefined();
-    expect(final['RAM Total (GB)']).toBeDefined();
+    // outer key is the command (get_server_stats), NOT a metric
+    expect(Object.keys(final)).toEqual(['get_server_stats']);
+    const cmd = final.get_server_stats;
+    // platforms present
+    expect(Object.keys(cmd).sort()).toEqual(['linux', 'windows']);
 
-    // leaf shape: metric → host → platform → { name, value, _ssh_status, _ssh_error }
-    expect(final['CPU Usage (%)']['10.7.7.1'].windows.name).toBe('WIN-A');
-    expect(final['CPU Usage (%)']['10.7.7.1'].windows.value).not.toBeUndefined();
-    expect(final['CPU Usage (%)']['10.7.7.2'].linux.name).toBe('LIN-B');
-    expect(final['CPU Usage (%)']['10.7.7.2'].linux.value).not.toBeUndefined();
+    // nested: platform → host → { site, _ssh_status, _ssh_error, json_response }
+    const win = cmd.windows['10.7.7.1'];
+    expect(win).toEqual({
+      site: expect.any(String),
+      _ssh_status: true,
+      _ssh_error: null,
+      json_response: expect.any(Object)
+    });
+    expect(win.json_response).toHaveProperty('CPU Usage (%)');
 
-    // every metric group carries per-host groups, each of which has a platform leaf
-    // shaped as { name, value, _ssh_status, _ssh_error }
-    for (const metric of Object.keys(final)) {
-      const hosts = final[metric];
-      for (const host of Object.keys(hosts)) {
-        const plat = Object.keys(hosts[host])[0];
-        expect(hosts[host][plat]).toEqual(
-          expect.objectContaining({ name: expect.any(String), _ssh_status: expect.any(Boolean) })
-        );
+    const lin = cmd.linux['10.7.7.2'];
+    expect(lin._ssh_status).toBe(true);
+    expect(lin.json_response).toHaveProperty('CPU Usage (%)');
+
+    // leaves carry a site string + usable metrics + a platform-specific host group
+    for (const platform of Object.keys(cmd)) {
+      for (const host of Object.keys(cmd[platform])) {
+        const leaf = cmd[platform][host];
+        expect(typeof leaf.site).toBe('string');
+        expect(leaf._ssh_status).toBe(true);
+        expect(leaf.json_response).toHaveProperty('CPU Usage (%)');
       }
     }
   });
@@ -255,8 +265,12 @@ describe('endpoints with ?summarize (integration, mock mode)', () => {
     expect(status).toBe(200);
     const lines = body.split('\n').filter(Boolean);
     const final = JSON.parse(lines[lines.length - 1]);
-    // metric-grouped: CPU Usage (%) keyed by this host → linux
-    expect(final['CPU Usage (%)']['10.7.7.2'].linux.name).toBe('LIN-B');
-    expect(final['CPU Usage (%)']['10.7.7.2'].linux.value).not.toBeUndefined();
+    // grouped by command → platform → host → { site, json_response, ... }
+    const leaf = final.get_server_stats.linux['10.7.7.2'];
+    expect(leaf).toBeDefined();
+    expect(leaf._ssh_status).toBe(true);
+    expect(typeof leaf.site).toBe('string');
+    expect(leaf.json_response).toHaveProperty('CPU Usage (%)');
   });
 });
+

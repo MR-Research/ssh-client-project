@@ -338,33 +338,55 @@ Each chunk envelope:
 
 Add `?summarize=true` to any execution endpoint to get **aggregated** results instead of one NDJSON line per server.
 
-**Grouping convention** — results are grouped by **each property (metric) of the parsed output** rather than a fixed nesting. Every key in `json_response` becomes its own group, with per-server values nested beneath:
+**Grouping convention** — the outermost group is **command** (the command that produced the output), then nested per platform, then per source host. Each source machine is keyed by host under its platform, with `site` recorded as a property of the platform group, and the parsed output placed under `json_response`:
 ```
-<metric>                         e.g. "CPU Usage (%)"
-└─ <host>
-   └─ <platform>  →  { name, value, _ssh_status, _ssh_error }
+command                        e.g. "get_server_stats"
+└─ platform                    e.g. "windows" / "linux"
+   └─ <host>                   →  { site, _ssh_status, _ssh_error, json_response: { <metric>: value } }
 ```
+
+Each server only appears under the platform it actually ran on.
 
 Example (`/sites?format=json&commandName=get_server_stats&summarize=true`):
 ```json
 {
-  "CPU Usage (%)": {
-    "10.0.0.50":  { "linux":   { "name": "LINUX-50", "value": "6.9 %", "_ssh_status": true, "_ssh_error": null } },
-    "10.0.0.215": { "windows": { "name": "WIN-215",  "value": "4.1 %", "_ssh_status": true, "_ssh_error": null } }
-  },
-  "RAM Total (GB)": {
-    "10.0.0.50":  { "linux":   { "name": "LINUX-50", "value": 60.44, "_ssh_status": true, "_ssh_error": null } },
-    "10.0.0.215": { "windows": { "name": "WIN-215",  "value": 16.0,  "_ssh_status": true, "_ssh_error": null } }
+  "get_server_stats": {
+    "windows": {
+      "10.0.0.215": {
+        "site": "Site-A",
+        "_ssh_status": true,
+        "_ssh_error": null,
+        "json_response": {
+          "CPU Usage (%)": "4.1 %",
+          "RAM Total (GB)": 16.0
+        }
+      }
+    },
+    "linux": {
+      "10.0.0.50": {
+        "site": "Site-A",
+        "_ssh_status": true,
+        "_ssh_error": null,
+        "json_response": {
+          "CPU Usage (%)": "6.9 %",
+          "RAM Total (GB)": 60.44
+        }
+      }
+    }
   }
 }
 ```
 
-Each host only lists the platform it actually ran on. When a server's output cannot be parsed (`json_response` is `null` — e.g. an error or unauthorized result), there are no per-metric keys, so that host's information is recorded under an `"error"` group instead:
+When a server's output cannot be parsed (`json_response` is `null` — e.g. an error, unauthorized, or non-JSON result), no per-metric keys exist; the host is recorded under its platform with the reason under `json_response._error`:
 ```json
-{ "error": { "10.0.0.99": { "linux": { "name": "BAD-LIN", "value": null, "_ssh_status": false, "_ssh_error": "Output is not valid JSON" } } } }
+{
+  "get_server_stats": {
+    "linux": {
+      "10.0.0.99": { "site": "Site-B", "_ssh_status": false, "_ssh_error": "Output is not valid JSON", "json_response": { "_error": "Output is not valid JSON" } }
+    }
+  }
+}
 ```
-
-**Incremental snapshots + time-window batching.** Because NDJSON streams, `summarize=true` emits *snapshots* — each NDJSON line is the **full aggregate of everything received so far** (the last line is the complete result). To cut bandwidth and round-trips, results that arrive within a configurable window (`SUMMARIZE_WINDOW_MS`, default `500`) are held in a queue and flushed as **one** snapshot when the window elapses, rather than one line per result. The final result always flushes immediately (no waiting out the window).
 
 **`summarize=false`** (the default, or when the param is omitted) is unchanged: one NDJSON line per server result, emitted as each is obtained, with no batching.
 
@@ -577,3 +599,4 @@ All dependencies are MIT-compatible.
 ---
 
 *SSH Server Health — dual-platform server monitoring with platform-aware script execution, configurable PowerShell wrapping, secure NDJSON responses, mock mode, and comprehensive test coverage (109 Jest + 12 Playwright).*
+

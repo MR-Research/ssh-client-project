@@ -279,17 +279,18 @@ function createNDJSONWriter(res) {
 /**
  * Summarize-mode NDJSON writer.
  *
- * Instead of emitting one NDJSON line per server result, it AGGREGATES results
- * into a grouped structure and emits an INCREMENTAL snapshot (the full aggregate
- * of everything received so far) — one NDJSON line per "batch".
+ * Groups results by the command that produced them, then down into
+ * per-platform collections of sources. Each output metric is recorded under
+ * its metric key; each source machine (host) is nested under its platform,
+ * with `site` recorded as a property of that platform.
  *
- * Grouping convention:
- *   { [commandName]: { [platform]: { json_response: { [host]: { name, json_response, _ssh_status, _ssh_error } } } } }
+ * Structure:
+ *   { [command]: { [platform]: { [host]: {
+ *       site, _ssh_status, _ssh_error, json_response: { [metric]: value } } } } }
  *
- * Batching: results that arrive within `windowMs` of the first result in a batch
- * are collected, then a single aggregated snapshot is emitted when the window
- * elapses (or immediately when all expected results have arrived). This reduces
- * bandwidth and the number of NDJSON lines the client must process.
+ * Emits INCREMENTAL snapshots (each NDJSON line = the full aggregate so far).
+ * Batching: results that arrive within `windowMs` of the batch's first result are
+ * grouped into one snapshot; the final result flushes immediately.
  *
  * NOTE: this writer does NOT call res.end(). The owning endpoint's pending/completed
  * counter ends the response. The final aggregated snapshot is emitted synchronously
@@ -323,40 +324,41 @@ function createSummarizeWriter(res, windowMs, totalExpected) {
   return function writeNDJSON(result) {
     received++;
 
-    // Group by each property (metric) of the parsed command result rather than a
-    // fixed commandName/platform nesting. Every key in json_response becomes its
-    // own group; the per-server value lives under server →Host— Name under `name`.
+    // Summarize mode groups results under outermost `command` (the command that
+    // produced the output), then down into a per-platform collection of sources.
+    // Every property (metric) of the parsed json_response becomes its own group;
+    // within each metric, each source machine (host) is nested under its platform,
+    // with `site` recorded as a property of that platform group.
     //
-    //   { [metric]: { [host]: { [platform]: { name, value, _ssh_status, _ssh_error } } } }
+    //   { [command]: { [platform]: { [host]: {
+    //       site, _ssh_status, _ssh_error, json_response: { [metric]: value } } } } }
     //
-    // When json_response is null (error / no output), there are no per-metric keys,
-    // so a single "error" group records the reason keyed by host.
+    // When json_response is null (error / no usable output) there are no per-metric
+    // keys; the reason is recorded under a "_error" metric with value null.
+    const command = result.commandName || 'unknown';
     const host = result.server ? result.server.host : 'unknown';
     const platform = result.server ? result.server.platform : 'unknown';
-    const name = result.server ? (result.server.name || '') : '';
+    const site = (result.server && result.server.site) || '';
+
+    if (!aggregate[command]) aggregate[command] = {};
+    if (!aggregate[command][platform]) aggregate[command][platform] = {};
+    if (!(host in aggregate[command][platform])) {
+      aggregate[command][platform][host] = {
+        site: site,
+        _ssh_status: result._ssh_status,
+        _ssh_error: result._ssh_error,
+        json_response: {}
+      };
+    }
 
     const jr = result.json_response;
     if (jr && typeof jr === 'object' && !Array.isArray(jr)) {
       for (const metric of Object.keys(jr)) {
-        if (!aggregate[metric]) aggregate[metric] = {};
-        if (!aggregate[metric][host]) aggregate[metric][host] = {};
-        aggregate[metric][host][platform] = {
-          name: name,
-          value: jr[metric],
-          _ssh_status: result._ssh_status,
-          _ssh_error: result._ssh_error
-        };
+        aggregate[command][platform][host].json_response[metric] = jr[metric];
       }
-    } else if (!result._ssh_status || result.json_response === null) {
-      // No metrics available (failed / unauthorized / non-JSON output).
-      aggregate.error = aggregate.error || {};
-      aggregate.error[host] = aggregate.error[host] || {};
-      aggregate.error[host][platform] = {
-        name: name,
-        value: null,
-        _ssh_status: result._ssh_status,
-        _ssh_error: result._ssh_error
-      };
+    } else {
+      // no usable JSON output (failed / unauthorized / non-JSON)
+      aggregate[command][platform][host].json_response['_error'] = result._ssh_error || null;
     }
 
     // Batch timing: open a window on the first result, flush when it elapses.
@@ -401,7 +403,8 @@ function connectAndExecute(server, command, writeNDJSON, commandName, commandLis
             port: server.port || 22,
             user: server.user,
             name: server.name || server.siteName || '',
-            platform: server.platform === 'linux' ? 'linux' : 'windows'
+            platform: server.platform === 'linux' ? 'linux' : 'windows',
+            site: server.siteName || ''
           },
           command_list: cl,
           json_response: null,
@@ -562,7 +565,7 @@ app.get('/sites', (req, res) => {
       writer({
         _ssh_status: false,
         _ssh_error: 'Command not authorized on this server',
-        server: { host: server.host, port: server.port || 22, user: server.user, name: server.name || '', platform: server.platform === 'linux' ? 'linux' : 'windows' },
+        server: { host: server.host, port: server.port || 22, user: server.user, name: server.name || '', platform: server.platform === 'linux' ? 'linux' : 'windows', site: server.siteName || '' },
         command_list: execCmdList,
         json_response: null,
         commandName: execCmdName
@@ -618,7 +621,7 @@ app.get('/sites/site/:id', (req, res) => {
           writer({
             _ssh_status: false,
             _ssh_error: 'Command not authorized on this server',
-            server: { host: server.host, port: server.port || 22, user: server.user, name: server.name || '', platform: server.platform === 'linux' ? 'linux' : 'windows' },
+            server: { host: server.host, port: server.port || 22, user: server.user, name: server.name || '', platform: server.platform === 'linux' ? 'linux' : 'windows', site: server.siteName || '' },
             command_list: execCmdList,
             json_response: null,
             commandName: execCmdName
@@ -666,7 +669,7 @@ app.get('/sites/site/:id', (req, res) => {
         writer({
           _ssh_status: false,
           _ssh_error: 'Command not authorized on this server',
-          server: { host: siteServer.host, port: siteServer.port || 22, user: siteServer.user, name: siteServer.name || '', platform: siteServer.platform === 'linux' ? 'linux' : 'windows' },
+          server: { host: siteServer.host, port: siteServer.port || 22, user: siteServer.user, name: siteServer.name || '', platform: siteServer.platform === 'linux' ? 'linux' : 'windows', site: siteServer.siteName || '' },
           command_list: execCmdList,
           json_response: null,
           commandName: execCmdName
@@ -733,7 +736,7 @@ app.get('/sites/site/:id/servers', (req, res) => {
           writer({
             _ssh_status: false,
             _ssh_error: 'Command not authorized on this server',
-            server: { host: server.host, port: server.port || 22, user: server.user, name: server.name || '', platform: server.platform === 'linux' ? 'linux' : 'windows' },
+            server: { host: server.host, port: server.port || 22, user: server.user, name: server.name || '', platform: server.platform === 'linux' ? 'linux' : 'windows', site: server.siteName || '' },
             command_list: execCmdList,
             json_response: null,
             commandName: execCmdName
@@ -789,7 +792,7 @@ app.get('/sites/site/:id/servers', (req, res) => {
         writer({
           _ssh_status: false,
           _ssh_error: 'Command not authorized on this server',
-          server: { host: server.host, port: server.port || 22, user: server.user, name: server.name || '', platform: server.platform === 'linux' ? 'linux' : 'windows' },
+          server: { host: server.host, port: server.port || 22, user: server.user, name: server.name || '', platform: server.platform === 'linux' ? 'linux' : 'windows', site: server.siteName || '' },
           command_list: execCmdList,
           json_response: null,
           commandName: execCmdName
@@ -851,7 +854,7 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
             writer({
               _ssh_status: false,
               _ssh_error: 'Command not authorized on this server',
-              server: { host: server.host, port: server.port || 22, user: server.user, name: server.name || '', platform: server.platform === 'linux' ? 'linux' : 'windows' },
+              server: { host: server.host, port: server.port || 22, user: server.user, name: server.name || '', platform: server.platform === 'linux' ? 'linux' : 'windows', site: server.siteName || '' },
               command_list: execCmdList,
               json_response: null,
               commandName: execCmdName
@@ -901,7 +904,7 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
         writer({
           _ssh_status: false,
           _ssh_error: 'Command not authorized on this server',
-          server: { host: server.host, port: server.port || 22, user: server.user, name: server.name || '', platform: server.platform === 'linux' ? 'linux' : 'windows' },
+          server: { host: server.host, port: server.port || 22, user: server.user, name: server.name || '', platform: server.platform === 'linux' ? 'linux' : 'windows', site: server.siteName || '' },
           command_list: execCmdList,
           json_response: null,
           commandName: execCmdName
