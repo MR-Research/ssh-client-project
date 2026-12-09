@@ -26,11 +26,13 @@ beforeAll(async () => {
 
   // Write a temp servers.json with test data
   const tempServersData = JSON.stringify({
+    "allowed_commands": ["get_server_stats"],
     "sites": [
       {
-        "site": { "name": "Test Site", "id": "TEST001", "timezone": "America/New_York" },
+        "site": { "name": "Test Site", "id": "TEST001", "timezone": "America/New_York", "allowed_commands": ["get_server_stats"] },
+        "allowed_commands": ["get_server_stats"],
         "servers": [
-          { "name": "T1", "host": "127.0.0.1", "port": 1, "user": "x", "password": "y", "platform": "linux" }
+          { "name": "T1", "host": "127.0.0.1", "port": 1, "user": "x", "password": "y", "platform": "linux", "allowed_commands": ["get_server_stats"] }
         ]
       }
     ]
@@ -109,13 +111,15 @@ async function httpGet(url) {
 describe('API endpoints', () => {
   jest.setTimeout(30000);
 
-  test('GET / returns 200 discovery JSON with availableCommands', async () => {
+  test('GET / returns 200 discovery JSON with availableCommands and serverCommands', async () => {
     const { status, body } = await httpGet(baseUrl + '/');
     expect(status).toBe(200);
     const json = JSON.parse(body);
     expect(json.success).toBe(true);
     expect(json.availableCommands).toBeDefined();
     expect(Array.isArray(json.availableCommands)).toBe(true);
+    expect(json.serverCommands).toBeDefined();
+    expect(typeof json.serverCommands).toBe('object');
   }, 20000);
 
   test('GET /sites without format returns 400', async () => {

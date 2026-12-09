@@ -1,8 +1,6 @@
 {
-  "commands": {
-    "get_server_stats": "get_server_stats"
-  },
-  "default": "get_server_stats",
+  "commands": ["get_server_stats"],
+  "command_settings": {},
   "require_converttojson": true,
   "powershell_wrapper": true
 }

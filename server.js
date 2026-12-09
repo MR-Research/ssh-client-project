@@ -145,15 +145,16 @@ const mockSuccessRaw = {};
 
 // Built-in demo topology for mock mode when servers.json is missing
 const BUILT_IN_MOCK_TOPOLOGY = {
+  allowed_commands: ['get_server_stats'],
   sites: [
-    { site: { name: 'Mock Site One', id: 'MOCK-SITE-1', timezone: 'UTC' }, servers: [
-      { name: 'WIN-MOCK-01', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'windows' },
-      { name: 'LIN-MOCK-01', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux' }
+    { site: { name: 'Mock Site One', id: 'MOCK-SITE-1', timezone: 'UTC', allowed_commands: ['get_server_stats'] }, allowed_commands: ['get_server_stats'], servers: [
+      { name: 'WIN-MOCK-01', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'windows', allowed_commands: ['get_server_stats'] },
+      { name: 'LIN-MOCK-01', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', allowed_commands: ['get_server_stats'] }
     ]},
-    { site: { name: 'Mock Site Two', id: 'MOCK-SITE-2', timezone: 'UTC' }, servers: [
-      { name: 'WIN-MOCK-02', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'windows', mock_error: 'ps1_get_server_stats_err' },
-      { name: 'LIN-MOCK-02', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', mock_error: 'bash_get_server_stats_err_127' },
-      { name: 'LIN-MOCK-03', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', mock_error: 'bash_get_server_stats_err' }
+    { site: { name: 'Mock Site Two', id: 'MOCK-SITE-2', timezone: 'UTC', allowed_commands: ['get_server_stats'] }, allowed_commands: ['get_server_stats'], servers: [
+      { name: 'WIN-MOCK-02', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'windows', mock_error: 'ps1_get_server_stats_err', allowed_commands: ['get_server_stats'] },
+      { name: 'LIN-MOCK-02', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', mock_error: 'bash_get_server_stats_err_127', allowed_commands: ['get_server_stats'] },
+      { name: 'LIN-MOCK-03', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', mock_error: 'bash_get_server_stats_err', allowed_commands: ['get_server_stats'] }
     ]}
   ]
 };
@@ -186,6 +187,13 @@ if (configObj && configObj.sites && Array.isArray(configObj.sites)) {
         server.siteName = site.site.name;
         server.siteId = site.site.id;
         server.siteTimezone = site.site.timezone || '';
+        // Attach 4-level allowed_commands hierarchy for access control
+        server._hierarchy = {
+          topAllowed: configObj.allowed_commands || null,
+          siteAllowed: (site.site && site.site.allowed_commands) || null,
+          groupAllowed: site.allowed_commands || null,
+          serverAllowed: server.allowed_commands || null
+        };
         allServers.push(server);
         if (!siteIndexMap[siteIdx]) {
           siteIndexMap[siteIdx] = [];
@@ -212,8 +220,8 @@ function mockRootForPlatform(platform) { return platform === 'linux' ? 'bash' : 
  * @returns {{output:string, stderr:string, exitCode:number}}
  */
 function resolveMockResult(server, command) {
-  const base = (commandsConfig.commands && typeof commandsConfig.commands[command.name] === 'string')
-    ? commandsConfig.commands[command.name] : command.name;
+  // commands is now an array of names; the name IS the base
+  const base = command.name;
   const root = mockRootForPlatform(server && server.platform);
   if (server && server.mock_error) {
     const err = mockErrors.find(e => e.id === server.mock_error);
@@ -425,8 +433,14 @@ app.get('/', (req, res) => {
       }
     }
   });
-  const availableCommands = command_list.length > 0 ? scriptLib.listCommandNames(command_list) : [commandsConfig && commandsConfig.default || 'get_server_stats'];
-  res.json({ success: true, totalSites: totalSites, siteIdentifiers: sites, availableServers: allServers.map(s => s.name), availableCommands: availableCommands });
+  const availableCommands = command_list.length > 0 ? scriptLib.listCommandNames(command_list) : [];
+  const serverCommands = {};
+  allServers.forEach(server => {
+    serverCommands[server.name] = (commandsConfig.commands || []).filter(cmd =>
+      scriptLib.validateCommandAccess(cmd, server._hierarchy, commandsConfig).allowed
+    );
+  });
+  res.json({ success: true, totalSites: totalSites, siteIdentifiers: sites, availableServers: allServers.map(s => s.name), availableCommands: availableCommands, serverCommands: serverCommands });
 });
 
 // GET /sites
@@ -440,31 +454,31 @@ app.get('/sites', (req, res) => {
     return res.status(500).json({ success: false, message: validation.message, reason: validation.reason });
   }
   const cmds = getCommandList(validation.scope);
+  const isAllMode = commandName === 'all';
+
+  // Build execution plan: only (server, cmd) pairs where the command passes the hierarchy
+  let pending = 0;
+  const execPlan = [];
+  allServers.forEach(server => {
+    cmds.forEach(cmd => {
+      if (scriptLib.validateCommandAccess(cmd.name, server._hierarchy, commandsConfig).allowed) {
+        execPlan.push({server, cmd});
+        pending++;
+      }
+    });
+  });
+
+  if (pending === 0) { res.end(); return; }
 
   res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
   const writer = createNDJSONWriter(res);
-  let pending = allServers.length * cmds.length;
 
-  if (pending === 0) {
-    res.end();
-    return;
-  }
-
-  // When commandName='all', each chunk shows one command with its name
-  const isAllMode = commandName === 'all';
-
-  allServers.forEach(server => {
-    // Resolve command strings for this specific server
-    const resolvedCmdStrings = cmds.map(cmd => scriptLib.resolveCommandForServer(cmd, server));
-    cmds.forEach((cmd, cmdIndex) => {
-      // When in 'all' mode, each chunk gets its own command_list but keeps the overall commandName
-      const execCmdName = commandName;
-      const execCmdList = isAllMode ? [cmds[cmdIndex].name] : cmds.map(c => c.name);
-
-      connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
-        pending--;
-        if (pending <= 0) res.end();
-      });
+  execPlan.forEach(({server, cmd}) => {
+    const execCmdName = commandName;
+    const execCmdList = isAllMode ? [cmd.name] : cmds.map(c => c.name);
+    connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
+      pending--;
+      if (pending <= 0) res.end();
     });
   });
 });
@@ -488,22 +502,23 @@ app.get('/sites/site/:id', (req, res) => {
         return res.status(500).json({ success: false, message: validation.message, reason: validation.reason });
       }
       const cmds = getCommandList(validation.scope);
+      const isAllMode = commandName === 'all';
+
+      // Filter commands by allowed_commands hierarchy for this server
+      const allowedCmds = cmds.filter(cmd =>
+        scriptLib.validateCommandAccess(cmd.name, server._hierarchy, commandsConfig).allowed
+      );
+
+      if (allowedCmds.length === 0) { res.end(); return; }
 
       res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
       const writer = createNDJSONWriter(res);
-      let pending = cmds.length;
       let completed = 0;
+      const pending = allowedCmds.length;
 
-      if (pending === 0) { res.end(); return; }
-
-      const isAllMode = commandName === 'all';
-
-      // Resolve command strings for this specific server
-      const resolvedCmdStrings = cmds.map(cmd => scriptLib.resolveCommandForServer(cmd, server));
-      cmds.forEach((cmd, cmdIndex) => {
+      allowedCmds.forEach(cmd => {
         const execCmdName = commandName;
-        const execCmdList = isAllMode ? [cmds[cmdIndex].name] : cmds.map(c => c.name);
-
+        const execCmdList = isAllMode ? [cmd.name] : cmds.map(c => c.name);
         connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
           completed++;
           if (completed >= pending) res.end();
@@ -522,22 +537,23 @@ app.get('/sites/site/:id', (req, res) => {
       return res.status(500).json({ success: false, message: validation.message, reason: validation.reason });
     }
     const cmds = getCommandList(validation.scope);
+    const isAllMode = commandName === 'all';
+
+    // Filter commands by allowed_commands hierarchy for this server
+    const allowedCmds = cmds.filter(cmd =>
+      scriptLib.validateCommandAccess(cmd.name, siteServer._hierarchy, commandsConfig).allowed
+    );
+
+    if (allowedCmds.length === 0) { res.end(); return; }
 
     res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
     const writer = createNDJSONWriter(res);
-    let pending = cmds.length;
     let completed = 0;
+    const pending = allowedCmds.length;
 
-    if (pending === 0) { res.end(); return; }
-
-    const isAllMode = commandName === 'all';
-
-    // Resolve command strings for this specific server
-    const resolvedCmdStrings = cmds.map(cmd => scriptLib.resolveCommandForServer(cmd, siteServer));
-    cmds.forEach((cmd, cmdIndex) => {
+    allowedCmds.forEach(cmd => {
       const execCmdName = commandName;
-      const execCmdList = isAllMode ? [cmds[cmdIndex].name] : cmds.map(c => c.name);
-
+      const execCmdList = isAllMode ? [cmd.name] : cmds.map(c => c.name);
       connectAndExecute(siteServer, cmd, writer, execCmdName, execCmdList).then(() => {
         completed++;
         if (completed >= pending) res.end();
@@ -567,27 +583,31 @@ app.get('/sites/site/:id/servers', (req, res) => {
         return res.status(500).json({ success: false, message: validation.message, reason: validation.reason });
       }
       const cmds = getCommandList(validation.scope);
+      const isAllMode = commandName === 'all';
 
-      res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
-      const writer = createNDJSONWriter(res);
-      let pending = siteServers.length * cmds.length;
-      let completed = 0;
+      // Build execution plan with hierarchy filtering
+      let pending = 0;
+      const execPlan = [];
+      siteServers.forEach(server => {
+        cmds.forEach(cmd => {
+          if (scriptLib.validateCommandAccess(cmd.name, server._hierarchy, commandsConfig).allowed) {
+            execPlan.push({server, cmd});
+            pending++;
+          }
+        });
+      });
 
       if (pending === 0) { res.end(); return; }
 
-      const isAllMode = commandName === 'all';
+      res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
+      const writer = createNDJSONWriter(res);
 
-      siteServers.forEach(server => {
-        // Resolve command strings for this specific server
-        const resolvedCmdStrings = cmds.map(cmd => scriptLib.resolveCommandForServer(cmd, server));
-        cmds.forEach((cmd, cmdIndex) => {
-          const execCmdName = commandName;
-          const execCmdList = isAllMode ? [cmds[cmdIndex].name] : cmds.map(c => c.name);
-
-          connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
-            completed++;
-            if (completed >= pending) res.end();  // BUG FIX: was `pending <= 0`
-          });
+      execPlan.forEach(({server, cmd}) => {
+        const execCmdName = commandName;
+        const execCmdList = isAllMode ? [cmd.name] : cmds.map(c => c.name);
+        connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
+          pending--;
+          if (pending <= 0) res.end();
         });
       });
       return;
@@ -603,27 +623,31 @@ app.get('/sites/site/:id/servers', (req, res) => {
       return res.status(500).json({ success: false, message: validation.message, reason: validation.reason });
     }
     const cmds = getCommandList(validation.scope);
+    const isAllMode = commandName === 'all';
 
-    res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
-    const writer = createNDJSONWriter(res);
-    let pending = siteServers.length * cmds.length;
-    let completed = 0;
+    // Build execution plan with hierarchy filtering
+    let pending = 0;
+    const execPlan = [];
+    siteServers.forEach(server => {
+      cmds.forEach(cmd => {
+        if (scriptLib.validateCommandAccess(cmd.name, server._hierarchy, commandsConfig).allowed) {
+          execPlan.push({server, cmd});
+          pending++;
+        }
+      });
+    });
 
     if (pending === 0) { res.end(); return; }
 
-    const isAllMode = commandName === 'all';
+    res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
+    const writer = createNDJSONWriter(res);
 
-    siteServers.forEach(server => {
-      // Resolve command strings for this specific server
-      const resolvedCmdStrings = cmds.map(cmd => scriptLib.resolveCommandForServer(cmd, server));
-      cmds.forEach((cmd, cmdIndex) => {
-        const execCmdName = commandName;
-        const execCmdList = isAllMode ? [cmds[cmdIndex].name] : cmds.map(c => c.name);
-
-        connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
-          completed++;
-          if (completed >= pending) res.end();  // BUG FIX: was `pending <= 0`
-        });
+    execPlan.forEach(({server, cmd}) => {
+      const execCmdName = commandName;
+      const execCmdList = isAllMode ? [cmd.name] : cmds.map(c => c.name);
+      connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
+        pending--;
+        if (pending <= 0) res.end();
       });
     });
     return;
@@ -653,22 +677,23 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
           return res.status(500).json({ success: false, message: validation.message, reason: validation.reason });
         }
         const cmds = getCommandList(validation.scope);
+        const isAllMode = commandName === 'all';
+
+        // Filter commands by hierarchy for this server
+        const allowedCmds = cmds.filter(cmd =>
+          scriptLib.validateCommandAccess(cmd.name, server._hierarchy, commandsConfig).allowed
+        );
+
+        if (allowedCmds.length === 0) { res.end(); return; }
 
         res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
         const writer = createNDJSONWriter(res);
-        let pending = cmds.length;
         let completed = 0;
+        const pending = allowedCmds.length;
 
-        if (pending === 0) { res.end(); return; }
-
-        const isAllMode = commandName === 'all';
-
-        // Resolve command strings for this specific server
-        const resolvedCmdStrings = cmds.map(cmd => scriptLib.resolveCommandForServer(cmd, server));
-        cmds.forEach((cmd, cmdIndex) => {
+        allowedCmds.forEach(cmd => {
           const execCmdName = commandName;
-          const execCmdList = isAllMode ? [cmds[cmdIndex].name] : cmds.map(c => c.name);
-
+          const execCmdList = isAllMode ? [cmd.name] : cmds.map(c => c.name);
           connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
             completed++;
             if (completed >= pending) res.end();
@@ -689,22 +714,23 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
       return res.status(500).json({ success: false, message: validation.message, reason: validation.reason });
     }
     const cmds = getCommandList(validation.scope);
+    const isAllMode = commandName === 'all';
+
+    // Filter commands by hierarchy for this server
+    const allowedCmds = cmds.filter(cmd =>
+      scriptLib.validateCommandAccess(cmd.name, server._hierarchy, commandsConfig).allowed
+    );
+
+    if (allowedCmds.length === 0) { res.end(); return; }
 
     res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
     const writer = createNDJSONWriter(res);
-    let pending = cmds.length;
     let completed = 0;
+    const pending = allowedCmds.length;
 
-    if (pending === 0) { res.end(); return; }
-
-    const isAllMode = commandName === 'all';
-
-    // Resolve command strings for this specific server
-    const resolvedCmdStrings = cmds.map(cmd => scriptLib.resolveCommandForServer(cmd, server));
-    cmds.forEach((cmd, cmdIndex) => {
+    allowedCmds.forEach(cmd => {
       const execCmdName = commandName;
-      const execCmdList = isAllMode ? [cmds[cmdIndex].name] : cmds.map(c => c.name);
-
+      const execCmdList = isAllMode ? [cmd.name] : cmds.map(c => c.name);
       connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
         completed++;
         if (completed >= pending) res.end();

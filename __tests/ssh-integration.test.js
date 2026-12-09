@@ -432,7 +432,7 @@ describe('Platform command resolution (lib/scripts.js)', () => {
     });
 
     test('buildCommandList with powershell_wrapper=false returns raw content', () => {
-      const config = { commands: { get_server_stats: 'get_server_stats' }, require_converttojson: true, powershell_wrapper: false };
+      const config = { commands: ['get_server_stats'], command_settings: { get_server_stats: { powershell_wrapper: false, require_converttojson: true } }, require_converttojson: true, powershell_wrapper: false };
       const commandList = scripts.buildCommandList(config);
       const entry = commandList.find((e) => e.name === 'get_server_stats');
       const ps1Path = path.join(PROJECT_ROOT, 'scripts', 'ps1', 'get_server_stats.ps1');
@@ -443,7 +443,8 @@ describe('Platform command resolution (lib/scripts.js)', () => {
 
     test('per-command object format: powershell_wrapper=false overrides global true', () => {
       const config = {
-        commands: { get_server_stats: { script: 'get_server_stats', powershell_wrapper: false } },
+        commands: ['get_server_stats'],
+        command_settings: { get_server_stats: { powershell_wrapper: false } },
         require_converttojson: true,
         powershell_wrapper: true,
       };
@@ -457,7 +458,7 @@ describe('Platform command resolution (lib/scripts.js)', () => {
 
     test('per-command object format: inherits global powershell_wrapper=true', () => {
       const config = {
-        commands: { get_server_stats: { script: 'get_server_stats' } },
+        commands: ['get_server_stats'],
         require_converttojson: true,
         powershell_wrapper: true,
       };
@@ -472,7 +473,7 @@ describe('Platform command resolution (lib/scripts.js)', () => {
     });
 
     test('resolveCommandSettings: object value with per-command override', () => {
-      const settings = scripts.resolveCommandSettings({ script: 'foo', powershell_wrapper: false }, { powershell_wrapper: true, require_converttojson: true });
+      const settings = scripts.resolveCommandSettings('foo', { powershell_wrapper: false, script: 'foo' }, { powershell_wrapper: true, require_converttojson: true });
       expect(settings.powershellWrapper).toBe(false);
       expect(settings.requireConvertToJson).toBe(true);
     });
@@ -600,6 +601,42 @@ describe('Platform command resolution (lib/scripts.js)', () => {
       const result = scripts.validateCommandName(null, commandsConfig);
       expect(result.valid).toBe(false);
       expect(result.reason).toBe('invalid_characters');
+    });
+  });
+
+  describe('validateCommandAccess (hierarchy)', () => {
+    test('allows command present in all 4 levels', () => {
+      const h = { topAllowed: ['get_server_stats'], siteAllowed: ['get_server_stats'], groupAllowed: ['get_server_stats'], serverAllowed: ['get_server_stats'] };
+      expect(scripts.validateCommandAccess('get_server_stats', h, commandsConfig)).toEqual({ allowed: true, reason: null });
+    });
+
+    test('blocks command not in commands.json (same response as blocked)', () => {
+      const h = { topAllowed: ['get_server_stats'], siteAllowed: ['get_server_stats'], groupAllowed: ['get_server_stats'], serverAllowed: ['get_server_stats'] };
+      expect(scripts.validateCommandAccess('nonexistent', h, commandsConfig)).toEqual({ allowed: false, reason: 'not_allowed' });
+    });
+
+    test('blocks command missing from one level', () => {
+      const h = { topAllowed: ['get_server_stats'], siteAllowed: ['other_cmd'], groupAllowed: ['get_server_stats'], serverAllowed: ['get_server_stats'] };
+      expect(scripts.validateCommandAccess('get_server_stats', h, commandsConfig)).toEqual({ allowed: false, reason: 'not_allowed' });
+    });
+
+    test('blocks when a level is null (missing)', () => {
+      const h = { topAllowed: ['get_server_stats'], siteAllowed: null, groupAllowed: ['get_server_stats'], serverAllowed: ['get_server_stats'] };
+      expect(scripts.validateCommandAccess('get_server_stats', h, commandsConfig)).toEqual({ allowed: false, reason: 'not_allowed' });
+    });
+
+    test('blocks when a level is empty array', () => {
+      const h = { topAllowed: [], siteAllowed: ['get_server_stats'], groupAllowed: ['get_server_stats'], serverAllowed: ['get_server_stats'] };
+      expect(scripts.validateCommandAccess('get_server_stats', h, commandsConfig)).toEqual({ allowed: false, reason: 'not_allowed' });
+    });
+
+    test('identical response for unknown vs blocked (no info leak)', () => {
+      const configWithTwo = { commands: ['get_server_stats', 'other_cmd'] };
+      const h = { topAllowed: ['get_server_stats'], siteAllowed: ['get_server_stats'], groupAllowed: ['get_server_stats'], serverAllowed: ['get_server_stats'] };
+      const unknown = scripts.validateCommandAccess('totally_fake', h, configWithTwo);
+      const blocked = scripts.validateCommandAccess('other_cmd', h, configWithTwo);
+      expect(unknown).toEqual(blocked);
+      expect(unknown.reason).toBe('not_allowed');
     });
   });
 });

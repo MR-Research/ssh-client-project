@@ -69,9 +69,9 @@ function scanMockCoverage() {
 
   const results = [];
 
-  for (const [alias, baseName] of Object.entries(commandsConfig.commands)) {
-    // Use the command value as base name; fallback to alias if value is not a string
-    const base = (typeof baseName === 'string') ? baseName : alias;
+  for (const name of commandsConfig.commands) {
+    // commands is now an array of names; each name IS the script base name
+    const base = name;
 
     // Check each platform variant for script existence on disk
     const platforms = ['ps1', 'bash'];
@@ -93,7 +93,7 @@ function scanMockCoverage() {
         }
 
         results.push({
-          alias,
+          alias: name,
           base,
           platform,
           scriptPath,

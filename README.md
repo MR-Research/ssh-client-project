@@ -49,6 +49,8 @@ ssh-client-project/
 │   ├── ssh-integration.test.js    # Script structure, resolution, PS1 wrapper, real SSH
 │   └── validate.test.js           # npm validate logic, mock coverage scanning
 ├── commands.json          # Command config (global + per-command options)
+├── docs/
+│   └── VALIDATION_GUIDE.md   # Maintainer guide for the validation pipeline
 ├── e2e/
 │   └── browser-api.spec.js        # Playwright browser-level E2E (12 scenarios)
 ├── evidence/              # Playwright screenshots + raw body captures
@@ -73,6 +75,7 @@ ssh-client-project/
 │       └── get_server_stats.sh    # Linux Bash script
 ├── server.js              # Main Express.js API server
 ├── servers.json           # Server configuration (gitignored, user-provided)
+├── servers.json.example     # Template for servers.json (tracked in git)
 ├── testserver.example.js  # Template for the gitignored testserver.js
 ├── validate.js            # npm validate — validate scripts on test server
 └── node_modules/          # npm dependencies
@@ -139,16 +142,48 @@ Server configuration defining sites and their servers. **Gitignored** — copy `
 - `platform: "linux"` — Bash script variant is used
 - When `platform` is omitted, defaults to Windows/PowerShell
 
+### allowed_commands (Access Control)
+
+Each level in the servers hierarchy can specify an `allowed_commands` array to restrict which commands may execute:
+
+| Level | Location | Priority |
+|-------|----------|----------|
+| Global | Top-level object (`"allowed_commands": [...]`) | Lowest |
+| Site | `sites[i].site.allowed_commands` | Medium |
+| Site group | `sites[i].allowed_commands` | Medium-high |
+| Server | `sites[i].servers[j].allowed_commands` | Highest |
+
+**Rules:**
+- A command must appear in `allowed_commands` at **every** level from global down to the specific server to be executable
+- If any level has `allowed_commands` as an empty array `[]` or the field is missing entirely, **all commands are blocked** at that level (nothing can run below it)
+- The effective allowed set for a server = intersection of all 4 levels ∩ commands listed in `commands.json`
+- Commands not in `commands.json` or blocked by the hierarchy produce an identical "not permitted" response (no information leakage)
+
+**Example:**
+```json
+{
+  "allowed_commands": ["get_server_stats", "disk_usage", "process_list"],
+  "sites": [
+    {
+      "site": { "name": "Restricted Site", "id": "RESTRICTED", "allowed_commands": ["get_server_stats"] },
+      "allowed_commands": ["get_server_stats"],
+      "servers": [
+        { "name": "SVR1", "host": "10.0.0.1", "platform": "linux", "user": "u", "password": "p", "allowed_commands": ["get_server_stats"] }
+      ]
+    }
+  ]
+}
+```
+In this example, only `get_server_stats` can run on SVR1 (even though the global level allows 3 commands, the site level restricts to 1).
+
 ### commands.json
 
 Command configuration with **global** and **per-command** options:
 
 ```json
 {
-  "commands": {
-    "get_server_stats": "get_server_stats"
-  },
-  "default": "get_server_stats",
+  "commands": ["get_server_stats"],
+  "command_settings": {},
   "require_converttojson": true,
   "powershell_wrapper": true
 }
@@ -158,21 +193,20 @@ Command configuration with **global** and **per-command** options:
 
 | Key | Type | Description |
 |-----|------|-------------|
-| `commands` | object | Maps command aliases to script names (string) or per-command config objects |
-| `default` | string | Default command when none is specified |
+| `commands` | array | Array of command names (each name is the script base name for file lookup) |
+| `command_settings` | object | Optional per-command overrides for `powershell_wrapper` and `require_converttojson` |
 | `require_converttojson` | boolean | Append `\| ConvertTo-Json` to PS1 scripts that lack it |
 | `powershell_wrapper` | boolean | Wrap PS1 scripts in `powershell -EncodedCommand` for Windows SSH exec |
 
-**Per-command configuration** (object format):
+**Per-command configuration**:
 
-Command values can be **strings** (legacy) or **objects** with overrides:
+Command names in the `commands` array can have per-command overrides in `command_settings`. The `script` field is no longer needed — the array entry IS the script name.
 
 ```json
 {
-  "commands": {
-    "get_server_stats": "get_server_stats",
+  "commands": ["get_server_stats", "detailed_stats"],
+  "command_settings": {
     "detailed_stats": {
-      "script": "detailed_stats",
       "powershell_wrapper": false,
       "require_converttojson": false
     }
@@ -225,7 +259,11 @@ Returns service discovery. No format flag required.
     { "id": "SITE002", "name": "Linux Site", "timezone": "Europe/London", "servers": ["LINUX-SERVER01"] }
   ],
   "availableServers": ["WIN-SERVER01", "LINUX-SERVER01"],
-  "availableCommands": ["get_server_stats"]
+  "availableCommands": ["get_server_stats"],
+  "serverCommands": {
+    "WIN-SERVER01": ["get_server_stats"],
+    "LINUX-SERVER01": ["get_server_stats"]
+  }
 }
 ```
 
@@ -398,24 +436,26 @@ npm run e2e       # Playwright (12 browser scenarios)
 
 1. **Config Load** — Server reads `servers.json`, `commands.json`, and `.env` on startup. When `servers.json` is absent in mock mode, a built-in demo topology is used.
 2. **Command Resolution** — `lib/scripts.js` builds `{ name, windows, linux }` entries. PS1 content is wrapped in `powershell -EncodedCommand` when `powershell_wrapper` is enabled; `ConvertTo-Json` is appended when `require_converttojson` is enabled and missing.
-3. **Platform Selection** — Server's `platform` field selects the script variant. Cross-platform fallback when the preferred variant is absent.
-4. **SSH Execution** — Script is sent via `conn.exec()`. On Windows with the wrapper, the command is a single `powershell -EncodedCommand <base64>` line.
-5. **Output Capture** — stdout and stderr are collected from the SSH stream.
-6. **Response Finalization** — stdout is parsed as JSON → `json_response`. On parse failure, stderr (or a descriptive message) populates `_ssh_error`.
-7. **NDJSON Streaming** — Results stream as hex-length-framed NDJSON chunks. `command_list` contains names only.
-8. **Connection Cleanup** — A `settle()` guard ensures `conn.close()` and queue dequeue on every exit path (success, error, timeout).
+3. **Access Control** — The `allowed_commands` hierarchy (global → site → group → server) is evaluated. Commands not permitted at any level are excluded from execution on that server.
+4. **Platform Selection** — Server's `platform` field selects the script variant. Cross-platform fallback when the preferred variant is absent.
+5. **SSH Execution** — Script is sent via `conn.exec()`. On Windows with the wrapper, the command is a single `powershell -EncodedCommand <base64>` line.
+6. **Output Capture** — stdout and stderr are collected from the SSH stream.
+7. **Response Finalization** — stdout is parsed as JSON → `json_response`. On parse failure, stderr (or a descriptive message) populates `_ssh_error`.
+8. **NDJSON Streaming** — Results stream as hex-length-framed NDJSON chunks. `command_list` contains names only.
+9. **Connection Cleanup** — A `settle()` guard ensures `conn.close()` and queue dequeue on every exit path (success, error, timeout).
 
 ## lib/scripts.js API
 
 | Function | Description |
 |----------|-------------|
-| `buildCommandList(config)` | Builds `{name, windows, linux}` entries with PS1 wrapper and ConvertTo-Json applied |
+| `buildCommandList(config)` | Builds `{name, windows, linux}` entries with PS1 wrapper and ConvertTo-Json applied (works with `commands` array format) |
 | `getCommandList(scope, list)` | Filters by scope (`"all"` or specific alias) |
 | `resolveCommandForServer(entry, server)` | Returns the platform-appropriate command string |
 | `listCommandNames(list)` | Returns just the command name strings |
 | `validateCommandName(value, config)` | Validates alias against reserved words, character rules, known commands |
 | `wrapPowerShellCommand(content)` | Wraps PS1 content in `powershell -EncodedCommand <base64(UTF-16LE)>` |
-| `resolveCommandSettings(cmd, config)` | Resolves effective per-command settings with global fallback |
+| `resolveCommandSettings(cmd, config)` | Resolves effective settings (per-command → global → false) |
+| `validateCommandAccess(name, hierarchy, config)` | Checks 4-level allowed_commands hierarchy; returns `{allowed, reason}` |
 | `resolveScriptPath(name, platform)` | Returns the file path for a script |
 | `loadScriptContent(name, platform)` | Reads script file content from disk |
 
@@ -446,11 +486,9 @@ For commands that need different behavior than the globals:
 
 ```json
 {
-  "commands": {
-    "legacy_cmd": {
-      "script": "legacy_cmd",
-      "powershell_wrapper": false
-    }
+  "commands": ["legacy_cmd"],
+  "command_settings": {
+    "legacy_cmd": { "powershell_wrapper": false }
   },
   "powershell_wrapper": true
 }
