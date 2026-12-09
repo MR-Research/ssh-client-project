@@ -268,9 +268,7 @@ function getCommandList(scope) {
 // Create a NDJSON writer function
 function createNDJSONWriter(res) {
   return function writeNDJSON(result) {
-    const line = JSON.stringify(result) + '\n';
-    const hexLength = line.length.toString(16);
-    res.write(`${hexLength}\r\n${line}\r\n`);
+    res.write(JSON.stringify(result) + '\n');
   };
 }
 
@@ -436,15 +434,14 @@ app.get('/sites', (req, res) => {
   const cmds = getCommandList(validation.scope);
   const isAllMode = commandName === 'all';
 
-  // Build execution plan: only (server, cmd) pairs where the command passes the hierarchy
+  // Build execution plan: ALL (server, cmd) pairs; unauthorized ones get error chunks
   let pending = 0;
   const execPlan = [];
   allServers.forEach(server => {
     cmds.forEach(cmd => {
-      if (scriptLib.validateCommandAccess(cmd.name, server._hierarchy, commandsConfig).allowed) {
-        execPlan.push({server, cmd});
-        pending++;
-      }
+      const access = scriptLib.validateCommandAccess(cmd.name, server._hierarchy, commandsConfig);
+      execPlan.push({server, cmd, allowed: access.allowed});
+      pending++;
     });
   });
 
@@ -453,9 +450,22 @@ app.get('/sites', (req, res) => {
   res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
   const writer = createNDJSONWriter(res);
 
-  execPlan.forEach(({server, cmd}) => {
+  execPlan.forEach(({server, cmd, allowed}) => {
     const execCmdName = commandName;
     const execCmdList = isAllMode ? [cmd.name] : cmds.map(c => c.name);
+    if (!allowed) {
+      writer({
+        _ssh_status: false,
+        _ssh_error: 'Command not authorized on this server',
+        server: { host: server.host, port: server.port || 22, user: server.user, name: server.name || '', platform: server.platform === 'linux' ? 'linux' : 'windows' },
+        command_list: execCmdList,
+        json_response: null,
+        commandName: execCmdName
+      });
+      pending--;
+      if (pending <= 0) res.end();
+      return;
+    }
     connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
       pending--;
       if (pending <= 0) res.end();
@@ -484,21 +494,30 @@ app.get('/sites/site/:id', (req, res) => {
       const cmds = getCommandList(validation.scope);
       const isAllMode = commandName === 'all';
 
-      // Filter commands by allowed_commands hierarchy for this server
-      const allowedCmds = cmds.filter(cmd =>
-        scriptLib.validateCommandAccess(cmd.name, server._hierarchy, commandsConfig).allowed
-      );
-
-      if (allowedCmds.length === 0) { res.end(); return; }
+      if (cmds.length === 0) { res.end(); return; }
 
       res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
       const writer = createNDJSONWriter(res);
       let completed = 0;
-      const pending = allowedCmds.length;
+      const pending = cmds.length;
 
-      allowedCmds.forEach(cmd => {
+      cmds.forEach(cmd => {
+        const access = scriptLib.validateCommandAccess(cmd.name, server._hierarchy, commandsConfig);
         const execCmdName = commandName;
         const execCmdList = isAllMode ? [cmd.name] : cmds.map(c => c.name);
+        if (!access.allowed) {
+          writer({
+            _ssh_status: false,
+            _ssh_error: 'Command not authorized on this server',
+            server: { host: server.host, port: server.port || 22, user: server.user, name: server.name || '', platform: server.platform === 'linux' ? 'linux' : 'windows' },
+            command_list: execCmdList,
+            json_response: null,
+            commandName: execCmdName
+          });
+          completed++;
+          if (completed >= pending) res.end();
+          return;
+        }
         connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
           completed++;
           if (completed >= pending) res.end();
@@ -519,21 +538,30 @@ app.get('/sites/site/:id', (req, res) => {
     const cmds = getCommandList(validation.scope);
     const isAllMode = commandName === 'all';
 
-    // Filter commands by allowed_commands hierarchy for this server
-    const allowedCmds = cmds.filter(cmd =>
-      scriptLib.validateCommandAccess(cmd.name, siteServer._hierarchy, commandsConfig).allowed
-    );
-
-    if (allowedCmds.length === 0) { res.end(); return; }
+    if (cmds.length === 0) { res.end(); return; }
 
     res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
     const writer = createNDJSONWriter(res);
     let completed = 0;
-    const pending = allowedCmds.length;
+    const pending = cmds.length;
 
-    allowedCmds.forEach(cmd => {
+    cmds.forEach(cmd => {
+      const access = scriptLib.validateCommandAccess(cmd.name, siteServer._hierarchy, commandsConfig);
       const execCmdName = commandName;
       const execCmdList = isAllMode ? [cmd.name] : cmds.map(c => c.name);
+      if (!access.allowed) {
+        writer({
+          _ssh_status: false,
+          _ssh_error: 'Command not authorized on this server',
+          server: { host: siteServer.host, port: siteServer.port || 22, user: siteServer.user, name: siteServer.name || '', platform: siteServer.platform === 'linux' ? 'linux' : 'windows' },
+          command_list: execCmdList,
+          json_response: null,
+          commandName: execCmdName
+        });
+        completed++;
+        if (completed >= pending) res.end();
+        return;
+      }
       connectAndExecute(siteServer, cmd, writer, execCmdName, execCmdList).then(() => {
         completed++;
         if (completed >= pending) res.end();
@@ -565,15 +593,14 @@ app.get('/sites/site/:id/servers', (req, res) => {
       const cmds = getCommandList(validation.scope);
       const isAllMode = commandName === 'all';
 
-      // Build execution plan with hierarchy filtering
+      // All (server, cmd) pairs; unauthorized ones get error chunks
       let pending = 0;
       const execPlan = [];
       siteServers.forEach(server => {
         cmds.forEach(cmd => {
-          if (scriptLib.validateCommandAccess(cmd.name, server._hierarchy, commandsConfig).allowed) {
-            execPlan.push({server, cmd});
-            pending++;
-          }
+          const access = scriptLib.validateCommandAccess(cmd.name, server._hierarchy, commandsConfig);
+          execPlan.push({server, cmd, allowed: access.allowed});
+          pending++;
         });
       });
 
@@ -582,9 +609,22 @@ app.get('/sites/site/:id/servers', (req, res) => {
       res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
       const writer = createNDJSONWriter(res);
 
-      execPlan.forEach(({server, cmd}) => {
+      execPlan.forEach(({server, cmd, allowed}) => {
         const execCmdName = commandName;
         const execCmdList = isAllMode ? [cmd.name] : cmds.map(c => c.name);
+        if (!allowed) {
+          writer({
+            _ssh_status: false,
+            _ssh_error: 'Command not authorized on this server',
+            server: { host: server.host, port: server.port || 22, user: server.user, name: server.name || '', platform: server.platform === 'linux' ? 'linux' : 'windows' },
+            command_list: execCmdList,
+            json_response: null,
+            commandName: execCmdName
+          });
+          pending--;
+          if (pending <= 0) res.end();
+          return;
+        }
         connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
           pending--;
           if (pending <= 0) res.end();
@@ -605,15 +645,14 @@ app.get('/sites/site/:id/servers', (req, res) => {
     const cmds = getCommandList(validation.scope);
     const isAllMode = commandName === 'all';
 
-    // Build execution plan with hierarchy filtering
+    // All (server, cmd) pairs; unauthorized ones get error chunks
     let pending = 0;
     const execPlan = [];
     siteServers.forEach(server => {
       cmds.forEach(cmd => {
-        if (scriptLib.validateCommandAccess(cmd.name, server._hierarchy, commandsConfig).allowed) {
-          execPlan.push({server, cmd});
-          pending++;
-        }
+        const access = scriptLib.validateCommandAccess(cmd.name, server._hierarchy, commandsConfig);
+        execPlan.push({server, cmd, allowed: access.allowed});
+        pending++;
       });
     });
 
@@ -622,9 +661,22 @@ app.get('/sites/site/:id/servers', (req, res) => {
     res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
     const writer = createNDJSONWriter(res);
 
-    execPlan.forEach(({server, cmd}) => {
+    execPlan.forEach(({server, cmd, allowed}) => {
       const execCmdName = commandName;
       const execCmdList = isAllMode ? [cmd.name] : cmds.map(c => c.name);
+      if (!allowed) {
+        writer({
+          _ssh_status: false,
+          _ssh_error: 'Command not authorized on this server',
+          server: { host: server.host, port: server.port || 22, user: server.user, name: server.name || '', platform: server.platform === 'linux' ? 'linux' : 'windows' },
+          command_list: execCmdList,
+          json_response: null,
+          commandName: execCmdName
+        });
+        pending--;
+        if (pending <= 0) res.end();
+        return;
+      }
       connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
         pending--;
         if (pending <= 0) res.end();
@@ -659,21 +711,30 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
         const cmds = getCommandList(validation.scope);
         const isAllMode = commandName === 'all';
 
-        // Filter commands by hierarchy for this server
-        const allowedCmds = cmds.filter(cmd =>
-          scriptLib.validateCommandAccess(cmd.name, server._hierarchy, commandsConfig).allowed
-        );
-
-        if (allowedCmds.length === 0) { res.end(); return; }
+        if (cmds.length === 0) { res.end(); return; }
 
         res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
         const writer = createNDJSONWriter(res);
         let completed = 0;
-        const pending = allowedCmds.length;
+        const pending = cmds.length;
 
-        allowedCmds.forEach(cmd => {
+        cmds.forEach(cmd => {
+          const access = scriptLib.validateCommandAccess(cmd.name, server._hierarchy, commandsConfig);
           const execCmdName = commandName;
           const execCmdList = isAllMode ? [cmd.name] : cmds.map(c => c.name);
+          if (!access.allowed) {
+            writer({
+              _ssh_status: false,
+              _ssh_error: 'Command not authorized on this server',
+              server: { host: server.host, port: server.port || 22, user: server.user, name: server.name || '', platform: server.platform === 'linux' ? 'linux' : 'windows' },
+              command_list: execCmdList,
+              json_response: null,
+              commandName: execCmdName
+            });
+            completed++;
+            if (completed >= pending) res.end();
+            return;
+          }
           connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
             completed++;
             if (completed >= pending) res.end();
@@ -696,21 +757,30 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
     const cmds = getCommandList(validation.scope);
     const isAllMode = commandName === 'all';
 
-    // Filter commands by hierarchy for this server
-    const allowedCmds = cmds.filter(cmd =>
-      scriptLib.validateCommandAccess(cmd.name, server._hierarchy, commandsConfig).allowed
-    );
-
-    if (allowedCmds.length === 0) { res.end(); return; }
+    if (cmds.length === 0) { res.end(); return; }
 
     res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
     const writer = createNDJSONWriter(res);
     let completed = 0;
-    const pending = allowedCmds.length;
+    const pending = cmds.length;
 
-    allowedCmds.forEach(cmd => {
+    cmds.forEach(cmd => {
+      const access = scriptLib.validateCommandAccess(cmd.name, server._hierarchy, commandsConfig);
       const execCmdName = commandName;
       const execCmdList = isAllMode ? [cmd.name] : cmds.map(c => c.name);
+      if (!access.allowed) {
+        writer({
+          _ssh_status: false,
+          _ssh_error: 'Command not authorized on this server',
+          server: { host: server.host, port: server.port || 22, user: server.user, name: server.name || '', platform: server.platform === 'linux' ? 'linux' : 'windows' },
+          command_list: execCmdList,
+          json_response: null,
+          commandName: execCmdName
+        });
+        completed++;
+        if (completed >= pending) res.end();
+        return;
+      }
       connectAndExecute(server, cmd, writer, execCmdName, execCmdList).then(() => {
         completed++;
         if (completed >= pending) res.end();
@@ -750,24 +820,8 @@ function startServer() {
  * (hexlen counts the JSON line INCLUDING its trailing newline)
  */
 function parseNDJSONWire(raw) {
-  const chunks = [];
-  let pos = 0;
-  while (pos < raw.length) {
-    const lf1 = raw.indexOf('\r\n', pos);
-    if (lf1 === -1) break;
-    const hexLenStr = raw.substring(pos, lf1);
-    const hexLen = parseInt(hexLenStr, 16);
-    if (Number.isNaN(hexLen)) break;
-    const lineStart = lf1 + 2;
-    const lineEnd = lineStart + hexLen;
-    if (lineEnd + 1 >= raw.length || raw[lineEnd] !== '\r' || raw[lineEnd + 1] !== '\n') {
-      break;
-    }
-    const jsonLine = raw.substring(lineStart, lineEnd);
-    chunks.push(JSON.parse(jsonLine));
-    pos = lineEnd + 2;
-  }
-  return chunks;
+  const lines = raw.split('\n').filter(l => l.trim());
+  return lines.map(l => JSON.parse(l));
 }
 
 if (require.main === module) startServer();
