@@ -63,6 +63,7 @@ async function shot(page, name) {
 // Track pre-existing servers.json state
 const SERVERS_JSON = path.join(PROJECT_ROOT, 'servers.json');
 const serversJsonExisted = fs.existsSync(SERVERS_JSON);
+const serversJsonOriginalContent = serversJsonExisted ? fs.readFileSync(SERVERS_JSON, 'utf8') : null;
 
 // Module-level child process references
 let mockChild = null;
@@ -78,17 +79,25 @@ test.beforeAll(async () => {
   console.log('beforeAll: servers.json exists?', existsBefore);
   fs.mkdirSync(EVIDENCE, { recursive: true });
 
-  // Always remove stale servers.json so mock server uses built-in topology
-  // (not a leftover from a previous test run).
+  // Write test fixture (2 sites, 5 mock servers) for the mock server
   const serversJsonExists = fs.existsSync(SERVERS_JSON);
-  if (serversJsonExists) {
-    fs.unlinkSync(SERVERS_JSON);
-    console.log('beforeAll: removed servers.json');
-  } else {
-    console.log('beforeAll: no servers.json to remove');
-  }
+  const testTopology = {
+    allowed_commands: ['get_server_stats'],
+    sites: [
+      { site: { name: 'Mock Site One', id: 'MOCK-SITE-1', timezone: 'UTC' }, allowed_commands: ['get_server_stats'], servers: [
+        { name: 'WIN-MOCK-01', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'windows', allowed_commands: ['get_server_stats'] },
+        { name: 'LIN-MOCK-01', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', allowed_commands: ['get_server_stats'] }
+      ]},
+      { site: { name: 'Mock Site Two', id: 'MOCK-SITE-2', timezone: 'UTC' }, allowed_commands: ['get_server_stats'], servers: [
+        { name: 'WIN-MOCK-02', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'windows', mock_error: 'ps1_get_server_stats_err', allowed_commands: ['get_server_stats'] },
+        { name: 'LIN-MOCK-02', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', mock_error: 'bash_get_server_stats_err_127', allowed_commands: ['get_server_stats'] },
+        { name: 'LIN-MOCK-03', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', mock_error: 'bash_get_server_stats_err', allowed_commands: ['get_server_stats'] }
+      ]}
+    ]
+  };
+  fs.writeFileSync(SERVERS_JSON, JSON.stringify(testTopology, null, 2));
 
-  // Start mock server FIRST (before writing servers.json so mock uses built-in topology).
+  // Start mock server (reads the fixture we just wrote)
   mockChild = startMockServer();
   await new Promise((resolve, reject) => {
     let buf = '';
@@ -125,10 +134,12 @@ test.afterAll(async () => {
   await killChild(mockChild);
   await killChild(realChild);
 
-  // Restore original servers.json if it was pre-existing
-  if (serversJsonExisted) {
-    const originalContent = '{"sites":[{"site":{"name":"Test Site","id":"TEST001","timezone":"America/New_York"},"servers":[{"name":"T1","host":"127.0.0.1","port":1,"user":"x","password":"y","platform":"linux"}]}]}';
-    fs.writeFileSync(SERVERS_JSON, originalContent);
+  // Remove test fixture, restore original if it pre-existed
+  if (fs.existsSync(SERVERS_JSON)) {
+    fs.unlinkSync(SERVERS_JSON);
+  }
+  if (serversJsonExisted && serversJsonOriginalContent) {
+    fs.writeFileSync(SERVERS_JSON, serversJsonOriginalContent);
   }
 });
 
@@ -149,10 +160,7 @@ const extTest = test.extend({
 // ── 01 root discovery (200) ───────────────────────────────────────────────────
 
 extTest('01 root discovery (200)', async ({ page }) => {
-  // Ensure servers.json is removed before this test (should be done in beforeAll)
-  if (fs.existsSync(SERVERS_JSON)) {
-    fs.unlinkSync(SERVERS_JSON);
-  }
+  // servers.json is already written by beforeAll with the test topology
   const url = `http://127.0.0.1:${MOCK_PORT}/`;
   const resp = await page.goto(url, { waitUntil: 'load' });
   expect(resp.status()).toBe(200);

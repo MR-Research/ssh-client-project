@@ -104,7 +104,7 @@ SERVER_QUEUE_LENGTH=3
 
 Server configuration defining sites and their servers. **Gitignored** — copy `servers.json.example` as a starting template.
 
-> **Mock mode:** When the file is absent, `npm run mock` uses a built-in demo topology (2 sites, 5 servers) so the full pipeline runs out of the box.
+> **Mock mode:** `servers.json` is required — the server loads it at startup and will log a warning if missing.
 
 ```json
 {
@@ -341,17 +341,7 @@ Run the **full pipeline** (queue system, NDJSON streaming, response envelope, co
 npm run mock
 ```
 
-### Built-in Demo Topology
-
-When `servers.json` is absent, mock mode uses a built-in 2-site/5-server topology:
-
-| Site | Server | Platform | Outcome |
-|------|--------|----------|---------|
-| MOCK-SITE-1 | WIN-MOCK-01 | windows | ✅ success |
-| MOCK-SITE-1 | LIN-MOCK-01 | linux | ✅ success |
-| MOCK-SITE-2 | WIN-MOCK-02 | windows | ❌ PowerShell error (exit 1) |
-| MOCK-SITE-2 | LIN-MOCK-02 | linux | ❌ command not found (exit 127) |
-| MOCK-SITE-2 | LIN-MOCK-03 | linux | ❌ permission denied (exit 1) |
+`servers.json` is required — the server will not start without it. Create your own topology with the `allowed_commands` hierarchy fields at each level.
 
 ### Error Fixture Convention
 

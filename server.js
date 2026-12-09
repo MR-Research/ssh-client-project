@@ -143,21 +143,7 @@ const mockSuccessRaw = {};
   }
 });
 
-// Built-in demo topology for mock mode when servers.json is missing
-const BUILT_IN_MOCK_TOPOLOGY = {
-  allowed_commands: ['get_server_stats'],
-  sites: [
-    { site: { name: 'Mock Site One', id: 'MOCK-SITE-1', timezone: 'UTC' }, allowed_commands: ['get_server_stats'], servers: [
-      { name: 'WIN-MOCK-01', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'windows', allowed_commands: ['get_server_stats'] },
-      { name: 'LIN-MOCK-01', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', allowed_commands: ['get_server_stats'] }
-    ]},
-    { site: { name: 'Mock Site Two', id: 'MOCK-SITE-2', timezone: 'UTC' }, allowed_commands: ['get_server_stats'], servers: [
-      { name: 'WIN-MOCK-02', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'windows', mock_error: 'ps1_get_server_stats_err', allowed_commands: ['get_server_stats'] },
-      { name: 'LIN-MOCK-02', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', mock_error: 'bash_get_server_stats_err_127', allowed_commands: ['get_server_stats'] },
-      { name: 'LIN-MOCK-03', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', mock_error: 'bash_get_server_stats_err', allowed_commands: ['get_server_stats'] }
-    ]}
-  ]
-};
+
 
 // Extracted function for loading servers config
 function loadServersConfigFile() {
@@ -172,12 +158,7 @@ function loadServersConfigFile() {
 
 const serversConfig = loadServersConfigFile();
 
-// If mockMode and config missing, use built-in demo topology
 let configObj = serversConfig;
-if (configObj === null && mockMode) {
-  configObj = JSON.parse(JSON.stringify(BUILT_IN_MOCK_TOPOLOGY));
-  console.log('servers.json not found — MOCK MODE: using built-in demo topology (2 sites, 5 mock servers)');
-}
 
 if (configObj && configObj.sites && Array.isArray(configObj.sites)) {
   totalSites = configObj.sites.length;

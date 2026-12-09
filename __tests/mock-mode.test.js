@@ -32,12 +32,26 @@ beforeAll(() => {
   process.env.MOCK_MODE = '1';
   process.env.MOCK_LATENCY_MS = '0';
 
-  // Backup servers.json so the built-in demo topology is used
+  // Backup existing servers.json and write test fixture (2 sites, 5 mock servers)
   serversJsonExists = fs.existsSync(serversJsonPath);
   if (serversJsonExists) {
     serversJsonOriginalContent = fs.readFileSync(serversJsonPath, 'utf8');
-    fs.unlinkSync(serversJsonPath);
   }
+  const testTopology = {
+    allowed_commands: ['get_server_stats'],
+    sites: [
+      { site: { name: 'Mock Site One', id: 'MOCK-SITE-1', timezone: 'UTC' }, allowed_commands: ['get_server_stats'], servers: [
+        { name: 'WIN-MOCK-01', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'windows', allowed_commands: ['get_server_stats'] },
+        { name: 'LIN-MOCK-01', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', allowed_commands: ['get_server_stats'] }
+      ]},
+      { site: { name: 'Mock Site Two', id: 'MOCK-SITE-2', timezone: 'UTC' }, allowed_commands: ['get_server_stats'], servers: [
+        { name: 'WIN-MOCK-02', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'windows', mock_error: 'ps1_get_server_stats_err', allowed_commands: ['get_server_stats'] },
+        { name: 'LIN-MOCK-02', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', mock_error: 'bash_get_server_stats_err_127', allowed_commands: ['get_server_stats'] },
+        { name: 'LIN-MOCK-03', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', mock_error: 'bash_get_server_stats_err', allowed_commands: ['get_server_stats'] }
+      ]}
+    ]
+  };
+  fs.writeFileSync(serversJsonPath, JSON.stringify(testTopology, null, 2), 'utf8');
 
   jest.resetModules();
   serverMod = require('../server.js');
@@ -50,7 +64,8 @@ afterAll(() => {
     httpServerInstance = null;
   }
 
-  // Restore servers.json
+  // Restore servers.json: remove test fixture, restore original if it existed
+  fs.unlinkSync(serversJsonPath);
   if (serversJsonExists && serversJsonOriginalContent !== undefined) {
     fs.writeFileSync(serversJsonPath, serversJsonOriginalContent, 'utf8');
   }
@@ -277,7 +292,7 @@ describe('state and lifecycle', () => {
 });
 
 // ── API-level tests (built-in demo topology) ─────────────────────────────────
-describe('API-level (built-in demo topology)', () => {
+describe('API-level (test fixture topology)', () => {
   let testPort;
 
   beforeAll((done) => {
