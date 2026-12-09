@@ -147,11 +147,11 @@ const mockSuccessRaw = {};
 const BUILT_IN_MOCK_TOPOLOGY = {
   allowed_commands: ['get_server_stats'],
   sites: [
-    { site: { name: 'Mock Site One', id: 'MOCK-SITE-1', timezone: 'UTC', allowed_commands: ['get_server_stats'] }, allowed_commands: ['get_server_stats'], servers: [
+    { site: { name: 'Mock Site One', id: 'MOCK-SITE-1', timezone: 'UTC' }, allowed_commands: ['get_server_stats'], servers: [
       { name: 'WIN-MOCK-01', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'windows', allowed_commands: ['get_server_stats'] },
       { name: 'LIN-MOCK-01', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', allowed_commands: ['get_server_stats'] }
     ]},
-    { site: { name: 'Mock Site Two', id: 'MOCK-SITE-2', timezone: 'UTC', allowed_commands: ['get_server_stats'] }, allowed_commands: ['get_server_stats'], servers: [
+    { site: { name: 'Mock Site Two', id: 'MOCK-SITE-2', timezone: 'UTC' }, allowed_commands: ['get_server_stats'], servers: [
       { name: 'WIN-MOCK-02', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'windows', mock_error: 'ps1_get_server_stats_err', allowed_commands: ['get_server_stats'] },
       { name: 'LIN-MOCK-02', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', mock_error: 'bash_get_server_stats_err_127', allowed_commands: ['get_server_stats'] },
       { name: 'LIN-MOCK-03', host: '127.0.0.1', port: 22, user: 'mock', password: 'mock', platform: 'linux', mock_error: 'bash_get_server_stats_err', allowed_commands: ['get_server_stats'] }
@@ -190,7 +190,6 @@ if (configObj && configObj.sites && Array.isArray(configObj.sites)) {
         // Attach 4-level allowed_commands hierarchy for access control
         server._hierarchy = {
           topAllowed: configObj.allowed_commands || null,
-          siteAllowed: (site.site && site.site.allowed_commands) || null,
           groupAllowed: site.allowed_commands || null,
           serverAllowed: server.allowed_commands || null
         };

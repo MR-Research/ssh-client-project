@@ -29,7 +29,7 @@ beforeAll(async () => {
     "allowed_commands": ["get_server_stats"],
     "sites": [
       {
-        "site": { "name": "Test Site", "id": "TEST001", "timezone": "America/New_York", "allowed_commands": ["get_server_stats"] },
+        "site": { "name": "Test Site", "id": "TEST001", "timezone": "America/New_York" },
         "allowed_commands": ["get_server_stats"],
         "servers": [
           { "name": "T1", "host": "127.0.0.1", "port": 1, "user": "x", "password": "y", "platform": "linux", "allowed_commands": ["get_server_stats"] }

@@ -606,33 +606,33 @@ describe('Platform command resolution (lib/scripts.js)', () => {
 
   describe('validateCommandAccess (hierarchy)', () => {
     test('allows command present in all 4 levels', () => {
-      const h = { topAllowed: ['get_server_stats'], siteAllowed: ['get_server_stats'], groupAllowed: ['get_server_stats'], serverAllowed: ['get_server_stats'] };
+      const h = { topAllowed: ['get_server_stats'], groupAllowed: ['get_server_stats'], serverAllowed: ['get_server_stats'] };
       expect(scripts.validateCommandAccess('get_server_stats', h, commandsConfig)).toEqual({ allowed: true, reason: null });
     });
 
     test('blocks command not in commands.json (same response as blocked)', () => {
-      const h = { topAllowed: ['get_server_stats'], siteAllowed: ['get_server_stats'], groupAllowed: ['get_server_stats'], serverAllowed: ['get_server_stats'] };
+      const h = { topAllowed: ['get_server_stats'], groupAllowed: ['get_server_stats'], serverAllowed: ['get_server_stats'] };
       expect(scripts.validateCommandAccess('nonexistent', h, commandsConfig)).toEqual({ allowed: false, reason: 'not_allowed' });
     });
 
     test('blocks command missing from one level', () => {
-      const h = { topAllowed: ['get_server_stats'], siteAllowed: ['other_cmd'], groupAllowed: ['get_server_stats'], serverAllowed: ['get_server_stats'] };
+      const h = { topAllowed: ['get_server_stats'], groupAllowed: ['other_cmd'], serverAllowed: ['get_server_stats'] };
       expect(scripts.validateCommandAccess('get_server_stats', h, commandsConfig)).toEqual({ allowed: false, reason: 'not_allowed' });
     });
 
     test('blocks when a level is null (missing)', () => {
-      const h = { topAllowed: ['get_server_stats'], siteAllowed: null, groupAllowed: ['get_server_stats'], serverAllowed: ['get_server_stats'] };
+      const h = { topAllowed: ['get_server_stats'], groupAllowed: null, serverAllowed: ['get_server_stats'] };
       expect(scripts.validateCommandAccess('get_server_stats', h, commandsConfig)).toEqual({ allowed: false, reason: 'not_allowed' });
     });
 
     test('blocks when a level is empty array', () => {
-      const h = { topAllowed: [], siteAllowed: ['get_server_stats'], groupAllowed: ['get_server_stats'], serverAllowed: ['get_server_stats'] };
+      const h = { topAllowed: [], groupAllowed: ['get_server_stats'], serverAllowed: ['get_server_stats'] };
       expect(scripts.validateCommandAccess('get_server_stats', h, commandsConfig)).toEqual({ allowed: false, reason: 'not_allowed' });
     });
 
     test('identical response for unknown vs blocked (no info leak)', () => {
       const configWithTwo = { commands: ['get_server_stats', 'other_cmd'] };
-      const h = { topAllowed: ['get_server_stats'], siteAllowed: ['get_server_stats'], groupAllowed: ['get_server_stats'], serverAllowed: ['get_server_stats'] };
+      const h = { topAllowed: ['get_server_stats'], groupAllowed: ['get_server_stats'], serverAllowed: ['get_server_stats'] };
       const unknown = scripts.validateCommandAccess('totally_fake', h, configWithTwo);
       const blocked = scripts.validateCommandAccess('other_cmd', h, configWithTwo);
       expect(unknown).toEqual(blocked);

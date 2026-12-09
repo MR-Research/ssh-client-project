@@ -5,8 +5,7 @@
       "site": {
         "name": "Example Datacenter — US East",
         "id": "US-EAST",
-        "timezone": "America/New_York",
-        "allowed_commands": ["get_server_stats"]
+        "timezone": "America/New_York"
       },
       "allowed_commands": ["get_server_stats"],
       "servers": [
@@ -34,8 +33,7 @@
       "site": {
         "name": "Example Datacenter — EU West",
         "id": "EU-WEST",
-        "timezone": "Europe/Dublin",
-        "allowed_commands": ["get_server_stats"]
+        "timezone": "Europe/Dublin"
       },
       "allowed_commands": ["get_server_stats"],
       "servers": [

@@ -103,7 +103,7 @@ test.beforeAll(async () => {
     fs.writeFileSync(SERVERS_JSON, JSON.stringify({
       allowed_commands: ['get_server_stats'],
       sites: [{
-        site: { name: 'Real Smoke', id: 'REAL1', timezone: 'UTC', allowed_commands: ['get_server_stats'] },
+        site: { name: 'Real Smoke', id: 'REAL1', timezone: 'UTC' },
         allowed_commands: ['get_server_stats'],
         servers: [{ name: 'RS1', host: '127.0.0.1', port: 1, user: 'x', password: 'y', platform: 'linux', allowed_commands: ['get_server_stats'] }]
       }]
