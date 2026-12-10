@@ -1,0 +1,249 @@
+---
+// Base layout — shared shell for every page (wireframe STYLE.md §1).
+// Dark sidebar (#212529, fixed to viewport, own scroll) with logo block
+// (hamburger toggle) + nav (active-state prop, Dashboard + Runs only),
+// top bar with breadcrumb + user card (ops-admin), Bootstrap 5.3 grid.
+// The logo toggle collapses the sidebar to icon-only on lg+ (persisted in
+// localStorage) and opens the offcanvas below lg. No trackers.
+import 'bootstrap/dist/css/bootstrap.min.css';
+
+interface Props {
+  title?: string;
+  breadcrumb?: string;
+  active?: string;
+}
+const { title = 'SSH Ops Dashboard', breadcrumb = 'Dashboard', active = 'dashboard' } = Astro.props;
+
+const NAV = [
+  { key: 'dashboard', label: 'Dashboard', href: '/' },
+  { key: 'runs', label: 'Runs', href: '/runs' }
+];
+
+const svg = (inner) =>
+  `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+
+const ICONS = {
+  dashboard: svg('<rect x="1.5" y="1.5" width="5" height="5" rx="1"/><rect x="9.5" y="1.5" width="5" height="5" rx="1"/><rect x="1.5" y="9.5" width="5" height="5" rx="1"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/>'),
+  runs: svg('<circle cx="8" cy="8" r="6.25"/><path d="M8 4.5V8l2.5 1.5"/>')
+};
+
+const renderNav = () =>
+  NAV.map(item => {
+    const isActive = item.key === active;
+    return `<a class="sb-item${isActive ? ' active' : ''}" href="${item.href}"${
+      isActive ? ' aria-current="page"' : ''
+    }><span class="sb-icon" aria-hidden="true">${ICONS[item.key] || ''}</span><span class="sb-item-label">${item.label}</span></a>`;
+  }).join('');
+
+const userCard = `
+  <div class="sb-user mt-auto">
+    <span class="sb-avatar" aria-hidden="true">OA</span>
+    <span class="sb-user-name d-block">ops-admin</span>
+  </div>`;
+
+// `mobile` marks the instance rendered inside the offcanvas: its toggle
+// button opens/closes the offcanvas instead of collapsing the sidebar.
+const sidebarInner = (mobile = false) => `
+  <button type="button" class="sb-logo sb-toggle${mobile ? ' is-mobile' : ''}" aria-expanded="${mobile ? 'false' : 'true'}" aria-label="${mobile ? 'Toggle navigation' : 'Toggle sidebar'}">
+    <span class="sb-logo-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+    <span class="sb-logo-title">SSH Ops Dashboard</span>
+  </button>
+  <hr class="sb-divider">
+  <div class="sb-section">MAIN</div>
+  <nav class="sb-nav" aria-label="Primary navigation">
+    ${renderNav()}
+  </nav>
+  ${userCard}
+  <div class="sb-foot">read-only · no credentials stored</div>`;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="generator" content={Astro.generator} />
+    <title>{title}</title>
+  </head>
+  <body>
+    <a class="visually-hidden-focusable" href="#main">Skip to content</a>
+    <div class="app-shell d-flex" id="app-shell">
+      <aside class="sidebar d-none d-lg-flex flex-column" aria-label="Sidebar">
+        <div class="flex-grow-1 d-flex flex-column" set:html={sidebarInner(false)} />
+      </aside>
+
+      <div class="offcanvas offcanvas-start offcanvas-sb d-lg-none" tabindex="-1" id="sb-mobile" aria-labelledby="sb-mobile-label">
+        <div class="offcanvas-header d-flex align-items-center justify-content-between">
+          <span id="sb-mobile-label" class="small fw-bold text-white">SSH Ops Dashboard</span>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="offcanvas" data-bs-target="#sb-mobile" aria-label="Close navigation"></button>
+        </div>
+        <div class="offcanvas-body d-flex flex-column p-2" set:html={sidebarInner(true)} />
+      </div>
+
+      <div class="main-col flex-fill d-flex flex-column" style="min-width: 0;">
+        <header class="topbar">
+          <button class="btn btn-outline-secondary btn-sm d-lg-none" data-bs-toggle="offcanvas" data-bs-target="#sb-mobile" aria-label="Open navigation">☰</button>
+          <nav aria-label="Breadcrumb">
+            <ol class="breadcrumb mb-0">
+              <li class="breadcrumb-item"><a href="/">Home</a></li>
+              <li class="breadcrumb-item active" aria-current="page">{breadcrumb}</li>
+            </ol>
+          </nav>
+          <div class="ms-auto">
+            <span class="d-none d-sm-inline-flex user-chip" title="ops-admin">
+              <span class="avatar-sm" aria-hidden="true">OA</span>
+              <span>ops-admin</span>
+            </span>
+            <span class="badge badge-neutral rounded-pill d-inline-block d-sm-none">read-only</span>
+          </div>
+        </header>
+
+        <main id="main" class="flex-grow-1 p-3 p-md-4" style="width: 100%; max-width: 1480px; margin: 0 auto;">
+          <slot />
+        </main>
+
+        <footer class="px-3 pb-2 text-end" style="font-size: 10px; color: #adb5bd;">
+          ssh-ops dashboard · read-only · static build
+        </footer>
+      </div>
+    </div>
+
+    <script type="module">
+      // Bootstrap JS (mobile offcanvas nav) — client-only: this import
+      // feature-detects `document` at module load, so it must never run
+      // during static prerender.
+      import 'bootstrap/dist/js/bootstrap.bundle';
+
+      // Sidebar collapse toggle (lg+): the hamburger in the logo block adds
+      // `.sb-collapsed` to the shell; CSS shrinks the sidebar to 64px (icons
+      // only) and shifts the content margin. The preference is persisted in
+      // localStorage and restored on load.
+      const shell = document.getElementById('app-shell');
+      const offcanvasEl = document.getElementById('sb-mobile');
+      const desktopBtn = document.querySelector('.sb-toggle:not(.is-mobile)');
+      const mobileBtn = document.querySelector('.sb-toggle.is-mobile');
+
+      function setCollapsed(collapsed, persist) {
+        if (!shell) return;
+        shell.classList.toggle('sb-collapsed', collapsed);
+        if (desktopBtn) desktopBtn.setAttribute('aria-expanded', String(!collapsed));
+        if (persist) {
+          try { localStorage.setItem('sbCollapsed', collapsed ? '1' : '0'); } catch (e) { /* storage unavailable */ }
+        }
+      }
+
+      try {
+        if (localStorage.getItem('sbCollapsed') === '1') setCollapsed(true, false);
+      } catch (e) { /* storage unavailable */ }
+
+      if (desktopBtn) {
+        desktopBtn.addEventListener('click', () =>
+          setCollapsed(!shell.classList.contains('sb-collapsed'), true));
+      }
+
+      // Inside the offcanvas the same logo button simply opens/closes the
+      // mobile nav (aria-expanded mirrors the offcanvas state).
+      if (mobileBtn && offcanvasEl) {
+        mobileBtn.addEventListener('click', () =>
+          bootstrap.Offcanvas.getOrCreateInstance(offcanvasEl).toggle());
+        offcanvasEl.addEventListener('shown.bs.offcanvas', () =>
+          mobileBtn.setAttribute('aria-expanded', 'true'));
+        offcanvasEl.addEventListener('hidden.bs.offcanvas', () =>
+          mobileBtn.setAttribute('aria-expanded', 'false'));
+      }
+    </script>
+
+    <style is:global>
+      .app-shell { min-height: 100vh; }
+      body { background: #ffffff; }
+
+      /* Sidebar (STYLE.md §1: x=0, w=220, fill #212529) — pinned to the
+         viewport on lg+; the nav list scrolls independently. */
+      .sidebar { width: 220px; flex: 0 0 220px; background: #212529; }
+      .sb-nav { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+      .sb-logo { display: flex; align-items: center; gap: 10px; padding: 16px; width: 100%; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+      .sb-logo:hover { background: #2b3035; }
+      .sb-logo-mark { width: 28px; height: 28px; border-radius: 6px; background: #495057; border: 1px solid #6c757d; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 2px; flex: 0 0 auto; }
+      .sb-logo-mark span { display: block; width: 14px; height: 2px; background: #adb5bd; border-radius: 1px; }
+      .sb-logo-title { color: #ffffff; font-weight: 700; font-size: 14px; }
+      .sb-divider { border-color: #343a40 !important; opacity: 1; margin: 0 16px; }
+      .sb-section { color: #6c757d; font-size: 10px; letter-spacing: 2px; padding: 10px 16px 4px; }
+      .sb-item { display: flex; align-items: center; gap: 10px; margin: 2px 8px; padding: 8px 12px 8px 9px; border-radius: 6px; border-left: 3px solid transparent; font-size: 13px; color: #dee2e6; text-decoration: none; }
+      .sb-item:hover { background: #2b3035; }
+      .sb-item.active { background: #495057; border-left-color: #0d6efd; color: #ffffff; font-weight: 700; }
+      .sb-icon { display: inline-flex; color: #adb5bd; flex: 0 0 auto; }
+      .sb-item.active .sb-icon { color: #ffffff; }
+      .sb-user { margin: 0 8px; padding: 8px 12px; background: #2b3035; border-radius: 6px; display: flex; align-items: center; gap: 10px; }
+      .sb-avatar { width: 28px; height: 28px; border-radius: 50%; background: #495057; color: #dee2e6; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; flex: 0 0 auto; }
+      .sb-user-name { color: #dee2e6; font-size: 12px; }
+      .sb-foot { margin: 10px 8px 16px; padding: 0 12px; color: #495057; font-size: 10px; }
+      .offcanvas-sb { background: #212529; color: #dee2e6; }
+
+      /* lg+: sidebar pinned for the viewport; content offset by its width.
+         `.sb-collapsed` (set by the hamburger) shrinks it to a 64px
+         icon-only rail and re-offsets the content; both animate. */
+      @media (min-width: 992px) {
+        .sidebar { position: fixed; top: 0; left: 0; height: 100vh; z-index: 1025; transition: width .2s ease, flex-basis .2s ease; }
+        .main-col { margin-left: 220px; transition: margin-left .2s ease; }
+        .app-shell.sb-collapsed .sidebar { width: 64px; flex-basis: 64px; }
+        .app-shell.sb-collapsed .main-col { margin-left: 64px; }
+        .app-shell.sb-collapsed .sidebar .sb-logo { justify-content: center; gap: 0; padding: 16px 0; }
+        .app-shell.sb-collapsed .sidebar .sb-logo-title,
+        .app-shell.sb-collapsed .sidebar .sb-section,
+        .app-shell.sb-collapsed .sidebar .sb-foot,
+        .app-shell.sb-collapsed .sidebar .sb-item .sb-item-label,
+        .app-shell.sb-collapsed .sidebar .sb-user .sb-user-name { display: none; }
+        .app-shell.sb-collapsed .sidebar .sb-divider { margin: 0; }
+        .app-shell.sb-collapsed .sidebar .sb-nav { align-items: center; }
+        .app-shell.sb-collapsed .sidebar .sb-item { justify-content: center; gap: 0; padding: 8px 0; }
+        .app-shell.sb-collapsed .sidebar .sb-user { justify-content: center; gap: 0; padding: 8px 0; }
+      }
+
+      /* Top bar (STYLE.md §1) */
+      .topbar { background: #ffffff; border-bottom: 2px solid #dee2e6; min-height: 56px; display: flex; align-items: center; gap: 12px; padding: 8px 16px; position: sticky; top: 0; z-index: 1020; }
+      .main-col { background: #ffffff; }
+      .user-chip { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #343a40; }
+      .avatar-sm { width: 26px; height: 26px; border-radius: 50%; background: #495057; color: #dee2e6; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; flex: 0 0 auto; }
+
+      /* Panels & KPI (STYLE.md §2) */
+      .dash-card { background: #f8f9fa; border: 1px solid #dee2e6; border-radius: 6px; }
+      .dash-card-head { display: flex; align-items: baseline; gap: 12px; padding: 12px 16px 8px; flex-wrap: wrap; }
+      .dash-card-title { font-size: 14px; font-weight: 700; color: #343a40; }
+      .dash-card-meta { font-size: 11px; color: #6c757d; margin-left: auto; text-align: right; }
+      .kpi { padding: 14px 16px; min-height: 92px; }
+      .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: #6c757d; }
+      .kpi-value { font-size: 1.5rem; font-weight: 700; color: #343a40; }
+      .kpi-value-sm { font-size: 1.05rem; font-weight: 700; color: #343a40; }
+      .kpi-sub { font-size: 11px; color: #6c757d; }
+
+      /* Tables & badges (STYLE.md §3) */
+      .server-table { font-size: 0.85rem; margin-bottom: 0; }
+      .server-table thead { background: #e9ecef; }
+      .server-table th { font-size: 11px; text-transform: uppercase; color: #495057; }
+      .server-table td { color: #495057; border-color: #dee2e6; }
+      .server-table tbody tr:nth-child(even) { background: #f8f9fa; }
+      .server-table tbody tr:hover { background: #e7f1ff; }
+      .badge-ok { background: #d1e7dd; color: #146c43; }
+      .badge-fail { background: #f8d7da; color: #842029; }
+      .badge-warn { background: #fff3cd; color: #997404; }
+      .badge-neutral { background: #e9ecef; color: #495057; }
+
+      /* Widgets (STYLE.md §4/§6) */
+      .chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 14px; background: #e9ecef; border: 1px solid #ced4da; color: #495057; font-size: 11px; }
+      .chip.active { background: #0d6efd; border-color: #0d6efd; color: #ffffff; }
+      .chip .x { opacity: 0.55; }
+      .chip-link { font-size: 11px; color: #0d6efd; text-decoration: none; }
+      .prog-track { background: #e9ecef; border: 1px solid #dee2e6; border-radius: 6px; height: 10px; overflow: hidden; }
+      .prog-fill { background: #6c757d; border-radius: 5px; height: 100%; }
+
+      /* Console / activity log (STYLE.md §4) */
+      .console-card { background: #212529 !important; border-color: #343a40 !important; color: #dee2e6; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .log-line { padding: 1px 8px; font-size: 11px; color: #adb5bd; word-break: break-word; }
+      .log-line.ok { color: #75b798; }
+      .log-line.err { color: #ff8787; }
+      .log-line.warn { color: #ffd43b; }
+      .log-line.recent { color: #dee2e6; }
+      .console-cursor { color: #495057; }
+    </style>
+  </body>
+</html>

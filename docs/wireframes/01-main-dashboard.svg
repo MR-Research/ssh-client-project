@@ -1,0 +1,367 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" font-family="sans-serif">
+  <title>SSH Ops Dashboard &#8212; Main Dashboard (wireframe)</title>
+  <rect width="1440" height="900" fill="#ffffff"/>
+
+  <!-- ================= Sidebar (same as main) ================= -->
+  <rect x="0" y="0" width="220" height="900" fill="#212529"/>
+  <rect x="16" y="16" width="28" height="28" rx="6" fill="#495057" stroke="#6c757d"/>
+  <rect x="22" y="23" width="16" height="3" rx="1.5" fill="#adb5bd"/>
+  <rect x="22" y="29" width="16" height="3" rx="1.5" fill="#adb5bd"/>
+  <rect x="22" y="35" width="10" height="3" rx="1.5" fill="#adb5bd"/>
+  <text x="54" y="35" font-size="14" font-weight="bold" fill="#ffffff">SSH Ops Dashboard</text>
+  <line x1="12" y1="60" x2="208" y2="60" stroke="#343a40"/>
+  <text x="16" y="84" font-size="10" letter-spacing="2" fill="#6c757d">MAIN</text>
+
+  <g font-size="13">
+    <!-- Dashboard (active) -->
+    <rect x="8" y="96" width="204" height="36" rx="6" fill="#495057"/>
+    <rect x="8" y="96" width="3" height="36" fill="#0d6efd"/>
+    <rect x="20" y="108" width="12" height="12" rx="2" fill="none" stroke="#ced4da" stroke-width="1.5"/>
+    <text x="44" y="119" fill="#ffffff" font-weight="bold">Dashboard</text>
+    <circle cx="26" cy="152" r="6" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+    <text x="44" y="156" fill="#dee2e6">Sites</text>
+    <rect x="20" y="192" width="13" height="10" rx="2" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+    <rect x="20" y="196" width="13" height="2" fill="#adb5bd"/>
+    <text x="44" y="201" fill="#dee2e6">Servers</text>
+    <rect x="20" y="236" width="13" height="11" rx="2" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+    <path d="M23 239 l-2 3 h4 l-2 3" fill="none" stroke="#adb5bd" stroke-width="1.2"/>
+    <text x="44" y="245" fill="#dee2e6">Commands</text>
+    <circle cx="26" cy="285" r="6" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+    <path d="M26 282 v3 h2.5" fill="none" stroke="#adb5bd" stroke-width="1.2"/>
+    <text x="44" y="289" fill="#dee2e6">Runs (past results)</text>
+    <path d="M20 330 l7 -6 l7 6 v8 h-14 z" fill="none" stroke="#adb5bd" stroke-width="1.5"/>
+    <text x="44" y="337" fill="#dee2e6">Home</text>
+  </g>
+
+  <line x1="12" y1="830" x2="208" y2="830" stroke="#343a40"/>
+  <rect x="8" y="840" width="204" height="44" rx="6" fill="#2b3035"/>
+  <circle cx="28" cy="862" r="12" fill="#495057" stroke="#6c757d"/>
+  <text x="48" y="858" font-size="12" fill="#dee2e6">ops-admin</text>
+  <text x="48" y="874" font-size="10" fill="#6c757d">read-only viewer</text>
+
+  <!-- ================= Top bar (same as main) ================= -->
+  <rect x="220" y="0" width="1220" height="56" fill="#ffffff"/>
+  <line x1="220" y1="56" x2="1440" y2="56" stroke="#dee2e6" stroke-width="2"/>
+  <text x="240" y="34" font-size="13">
+    <tspan fill="#6c757d">Home</tspan>
+    <tspan fill="#adb5bd">  /  </tspan>
+    <tspan fill="#343a40" font-weight="bold">Dashboard</tspan>
+  </text>
+  <text x="758" y="30" font-size="11" fill="#6c757d">Filters</text>
+  <g font-size="12">
+    <rect x="800" y="14" width="150" height="30" rx="5" fill="#f8f9fa" stroke="#adb5bd"/>
+    <text x="810" y="33" fill="#495057">Command: All</text>
+    <path d="M934 26 l6 6 6 -6" fill="none" stroke="#6c757d" stroke-width="1.5"/>
+    <rect x="960" y="14" width="120" height="30" rx="5" fill="#f8f9fa" stroke="#adb5bd"/>
+    <text x="970" y="33" fill="#495057">Site: All</text>
+    <path d="M1064 26 l6 6 6 -6" fill="none" stroke="#6c757d" stroke-width="1.5"/>
+    <rect x="1090" y="14" width="110" height="30" rx="5" fill="#f8f9fa" stroke="#adb5bd"/>
+    <text x="1100" y="33" fill="#495057">OS: All</text>
+    <path d="M1184 26 l6 6 6 -6" fill="none" stroke="#6c757d" stroke-width="1.5"/>
+  </g>
+  <rect x="1216" y="12" width="104" height="32" rx="5" fill="#0d6efd"/>
+  <text x="1268" y="33" font-size="13" fill="#ffffff" text-anchor="middle" font-weight="bold">+ New Run</text>
+
+  <!-- ================= KPI hero row (h=76, compressed) ================= -->
+  <g>
+    <rect x="240" y="76" width="223" height="76" rx="6" fill="#f8f9fa" stroke="#dee2e6"/>
+    <text x="256" y="102" font-size="11" letter-spacing="1" fill="#6c757d">TOTAL SITES</text>
+    <text x="256" y="130" font-size="26" font-weight="bold" fill="#343a40">5</text>
+    <text x="256" y="146" font-size="11" fill="#6c757d">across 3 regions</text>
+
+    <rect x="479" y="76" width="223" height="76" rx="6" fill="#f8f9fa" stroke="#dee2e6"/>
+    <text x="495" y="102" font-size="11" letter-spacing="1" fill="#6c757d">TOTAL SERVERS</text>
+    <text x="495" y="130" font-size="26" font-weight="bold" fill="#343a40">42</text>
+    <text x="495" y="146" font-size="11" fill="#6c757d">38 online &#183; 4 offline</text>
+
+    <rect x="718" y="76" width="223" height="76" rx="6" fill="#f8f9fa" stroke="#dee2e6"/>
+    <text x="734" y="102" font-size="11" letter-spacing="1" fill="#6c757d">COMMANDS AVAILABLE</text>
+    <text x="734" y="130" font-size="26" font-weight="bold" fill="#343a40">128</text>
+    <text x="734" y="146" font-size="11" fill="#6c757d">12 saved templates</text>
+
+    <rect x="957" y="76" width="223" height="76" rx="6" fill="#f8f9fa" stroke="#dee2e6"/>
+    <text x="973" y="102" font-size="11" letter-spacing="1" fill="#6c757d">LAST RUN</text>
+    <text x="973" y="130" font-size="22" font-weight="bold" fill="#343a40">06-14 09:32</text>
+    <rect x="1082" y="114" width="46" height="18" rx="9" fill="#d1e7dd"/>
+    <text x="1105" y="127" font-size="11" fill="#146c43" text-anchor="middle" font-weight="bold">OK</text>
+    <text x="973" y="146" font-size="11" fill="#6c757d">Run #1042 &#183; 38 servers</text>
+
+    <rect x="1196" y="76" width="223" height="76" rx="6" fill="#f8f9fa" stroke="#dee2e6"/>
+    <text x="1212" y="102" font-size="11" letter-spacing="1" fill="#6c757d">AVG CPU / RAM</text>
+    <text x="1212" y="130" font-size="22" font-weight="bold" fill="#343a40">43% / 61%</text>
+    <text x="1212" y="146" font-size="11" fill="#6c757d">fleet-wide &#183; 5 min avg</text>
+  </g>
+
+  <!-- ================= World Map panel (moved up) ================= -->
+  <rect x="240" y="176" width="570" height="304" rx="6" fill="#f8f9fa" stroke="#dee2e6"/>
+  <text x="256" y="200" font-size="14" font-weight="bold" fill="#343a40">World Map &#8212; Site Locations</text>
+  <text x="794" y="200" font-size="11" fill="#6c757d" text-anchor="end">pin = site (5 active)</text>
+  <rect x="252" y="212" width="546" height="248" rx="4" fill="#eef2f5" stroke="#dee2e6"/>
+
+  <!-- stylized continent blobs -->
+  <g fill="#dee2e6" stroke="#ced4da">
+    <ellipse cx="345" cy="284" rx="58" ry="40"/>
+    <ellipse cx="445" cy="236" rx="16" ry="13"/>
+    <ellipse cx="425" cy="376" rx="30" ry="46"/>
+    <ellipse cx="540" cy="268" rx="32" ry="26"/>
+    <ellipse cx="562" cy="358" rx="36" ry="50"/>
+    <ellipse cx="655" cy="288" rx="62" ry="42"/>
+    <ellipse cx="722" cy="408" rx="28" ry="19"/>
+  </g>
+
+  <!-- site pins -->
+  <g>
+    <circle cx="312" cy="280" r="7" fill="#ffffff" stroke="#495057" stroke-width="1.5"/>
+    <circle cx="312" cy="280" r="3" fill="#495057"/>
+    <text x="312" y="266" font-size="10" fill="#495057" text-anchor="middle">US-WEST</text>
+
+    <circle cx="392" cy="292" r="7" fill="#ffffff" stroke="#495057" stroke-width="1.5"/>
+    <circle cx="392" cy="292" r="3" fill="#495057"/>
+    <text x="392" y="310" font-size="10" fill="#495057" text-anchor="middle">US-EAST</text>
+
+    <circle cx="540" cy="260" r="7" fill="#ffffff" stroke="#495057" stroke-width="1.5"/>
+    <circle cx="540" cy="260" r="3" fill="#495057"/>
+    <text x="540" y="246" font-size="10" fill="#495057" text-anchor="middle">EU-WEST</text>
+
+    <circle cx="622" cy="332" r="7" fill="#ffffff" stroke="#495057" stroke-width="1.5"/>
+    <circle cx="622" cy="332" r="3" fill="#495057"/>
+    <text x="622" y="350" font-size="10" fill="#495057" text-anchor="middle">AP-SOUTH</text>
+
+    <circle cx="722" cy="404" r="7" fill="#ffffff" stroke="#495057" stroke-width="1.5"/>
+    <circle cx="722" cy="404" r="3" fill="#495057"/>
+    <text x="722" y="424" font-size="10" fill="#495057" text-anchor="middle">AP-SE</text>
+  </g>
+
+  <!-- map legend -->
+  <rect x="256" y="396" width="150" height="52" rx="4" fill="#ffffff" stroke="#dee2e6" opacity="0.95"/>
+  <circle cx="268" cy="412" r="5" fill="#ffffff" stroke="#495057" stroke-width="1.5"/>
+  <text x="280" y="416" font-size="10" fill="#495057">site location</text>
+  <rect x="263" y="424" width="11" height="9" rx="2" fill="#dee2e6" stroke="#ced4da"/>
+  <text x="280" y="433" font-size="10" fill="#495057">continent (stylized)</text>
+
+  <!-- ================= Servers by Site panel (moved up) ================= -->
+  <rect x="826" y="176" width="292" height="304" rx="6" fill="#f8f9fa" stroke="#dee2e6"/>
+  <text x="842" y="200" font-size="14" font-weight="bold" fill="#343a40">Servers by Site</text>
+  <g font-size="11">
+    <text x="842" y="232" fill="#495057">EU-WEST</text>
+    <text x="1102" y="232" fill="#343a40" text-anchor="end" font-weight="bold">14</text>
+    <rect x="842" y="238" width="180" height="8" rx="4" fill="#e9ecef" stroke="#dee2e6"/>
+    <rect x="842" y="238" width="180" height="8" rx="4" fill="#0d6efd"/>
+
+    <text x="842" y="276" fill="#495057">US-EAST</text>
+    <text x="1102" y="276" fill="#343a40" text-anchor="end" font-weight="bold">11</text>
+    <rect x="842" y="282" width="180" height="8" rx="4" fill="#e9ecef" stroke="#dee2e6"/>
+    <rect x="842" y="282" width="141" height="8" rx="4" fill="#6c757d"/>
+
+    <text x="842" y="320" fill="#495057">US-WEST</text>
+    <text x="1102" y="320" fill="#343a40" text-anchor="end" font-weight="bold">9</text>
+    <rect x="842" y="326" width="180" height="8" rx="4" fill="#e9ecef" stroke="#dee2e6"/>
+    <rect x="842" y="326" width="116" height="8" rx="4" fill="#6c757d"/>
+
+    <text x="842" y="364" fill="#495057">AP-SOUTH</text>
+    <text x="1102" y="364" fill="#343a40" text-anchor="end" font-weight="bold">5</text>
+    <rect x="842" y="370" width="180" height="8" rx="4" fill="#e9ecef" stroke="#dee2e6"/>
+    <rect x="842" y="370" width="64" height="8" rx="4" fill="#6c757d"/>
+
+    <text x="842" y="408" fill="#495057">AP-SE</text>
+    <text x="1102" y="408" fill="#343a40" text-anchor="end" font-weight="bold">3</text>
+    <rect x="842" y="414" width="180" height="8" rx="4" fill="#e9ecef" stroke="#dee2e6"/>
+    <rect x="842" y="414" width="38" height="8" rx="4" fill="#6c757d"/>
+
+    <line x1="842" y1="440" x2="1102" y2="440" stroke="#dee2e6"/>
+    <text x="842" y="460" fill="#6c757d">Total</text>
+    <text x="1102" y="460" fill="#343a40" text-anchor="end" font-weight="bold">42</text>
+  </g>
+
+  <!-- ================= Servers by OS panel (donut, moved up) ================= -->
+  <rect x="1134" y="176" width="286" height="304" rx="6" fill="#f8f9fa" stroke="#dee2e6"/>
+  <text x="1150" y="200" font-size="14" font-weight="bold" fill="#343a40">Servers by OS</text>
+
+  <circle cx="1218" cy="314" r="55" fill="none" stroke="#e9ecef" stroke-width="26"/>
+  <circle cx="1218" cy="314" r="55" fill="none" stroke="#495057" stroke-width="26"
+          stroke-dasharray="197 148.6" transform="rotate(-90 1218 314)"/>
+  <circle cx="1218" cy="314" r="42" fill="#f8f9fa"/>
+  <text x="1218" y="310" font-size="20" font-weight="bold" fill="#343a40" text-anchor="middle">42</text>
+  <text x="1218" y="328" font-size="10" fill="#6c757d" text-anchor="middle">servers</text>
+
+  <g font-size="12">
+    <rect x="1300" y="276" width="12" height="12" rx="2" fill="#495057"/>
+    <text x="1320" y="287" fill="#495057">Linux</text>
+    <text x="1404" y="287" fill="#6c757d" text-anchor="end">24 &#183; 57%</text>
+    <rect x="1300" y="300" width="12" height="12" rx="2" fill="#ced4da"/>
+    <text x="1320" y="311" fill="#495057">Windows</text>
+    <text x="1404" y="311" fill="#6c757d" text-anchor="end">18 &#183; 43%</text>
+  </g>
+  <line x1="1150" y1="424" x2="1404" y2="424" stroke="#dee2e6"/>
+  <text x="1150" y="448" font-size="11" fill="#6c757d">Detected from run metadata</text>
+
+  <!-- ================= Recent Runs table (moved up + shrunk) ================= -->
+  <rect x="240" y="504" width="760" height="128" rx="6" fill="#f8f9fa" stroke="#dee2e6"/>
+  <text x="256" y="530" font-size="14" font-weight="bold" fill="#343a40">Recent Runs</text>
+  <text x="916" y="530" font-size="10" fill="#6c757d" text-anchor="end">plot type per command chart_type</text>
+  <text x="984" y="530" font-size="12" fill="#0d6efd" text-anchor="end">View all &#8594;</text>
+
+  <g font-size="11">
+    <!-- header strip -->
+    <rect x="252" y="538" width="736" height="24" fill="#e9ecef"/>
+    <g fill="#495057" font-weight="bold">
+      <text x="262" y="554">RUN ID</text>
+      <text x="342" y="554">DATE</text>
+      <text x="472" y="554">SCOPE</text>
+      <text x="592" y="554">COMMAND</text>
+      <text x="722" y="554">SERVERS</text>
+      <text x="792" y="554">SUCCESS / FAIL</text>
+      <text x="922" y="554">ACTIONS</text>
+    </g>
+    <!-- rows (h=26, compact to fit above the Run Detail row) -->
+    <g fill="#495057">
+      <rect x="252" y="562" width="736" height="26" fill="#ffffff" stroke="#dee2e6"/>
+      <text x="262" y="579" font-weight="bold">#1042</text>
+      <text x="342" y="579">06-14 09:32</text>
+      <text x="472" y="579">All Sites</text>
+      <text x="592" y="579">get_server_stats</text>
+      <text x="722" y="579">38</text>
+      <rect x="792" y="567" width="76" height="16" rx="8" fill="#d1e7dd"/>
+      <text x="830" y="579" fill="#146c43" text-anchor="middle" font-weight="bold">36 / 2</text>
+      <rect x="922" y="566" width="48" height="18" rx="4" fill="#ffffff" stroke="#adb5bd"/>
+      <text x="946" y="579" text-anchor="middle" fill="#495057">View</text>
+
+      <rect x="252" y="588" width="736" height="26" fill="#f8f9fa" stroke="#dee2e6"/>
+      <text x="262" y="605">#1041</text>
+      <text x="342" y="605">06-14 08:00</text>
+      <text x="472" y="605">Site EU-WEST</text>
+      <text x="592" y="605">cpu-snapshot</text>
+      <text x="722" y="605">14</text>
+      <rect x="792" y="593" width="76" height="16" rx="8" fill="#d1e7dd"/>
+      <text x="830" y="605" fill="#146c43" text-anchor="middle" font-weight="bold">14 / 0</text>
+      <rect x="922" y="592" width="48" height="18" rx="4" fill="#ffffff" stroke="#adb5bd"/>
+      <text x="946" y="605" text-anchor="middle" fill="#495057">View</text>
+    </g>
+    <!-- pagination meta -->
+    <text x="262" y="626" font-size="11" fill="#6c757d">Showing 2 of 142 runs &#183; sorted by date desc</text>
+  </g>
+
+  <!-- ================= Quick Actions panel (shrunk) ================= -->
+  <rect x="1020" y="504" width="400" height="128" rx="6" fill="#f8f9fa" stroke="#dee2e6"/>
+  <text x="1036" y="530" font-size="14" font-weight="bold" fill="#343a40">Quick Actions</text>
+
+  <!-- primary button -->
+  <rect x="1036" y="538" width="368" height="28" rx="6" fill="#0d6efd"/>
+  <text x="1220" y="550" font-size="11" fill="#ffffff" text-anchor="middle" font-weight="bold">Run All Servers</text>
+  <text x="1220" y="562" font-size="9" fill="#cfe2ff" text-anchor="middle">last command &#183; all 42 servers</text>
+
+  <!-- secondary buttons -->
+  <rect x="1036" y="570" width="368" height="28" rx="6" fill="#ffffff" stroke="#6c757d" stroke-width="1.5"/>
+  <text x="1220" y="582" font-size="11" fill="#343a40" text-anchor="middle" font-weight="bold">Run Site&#8230;</text>
+  <text x="1220" y="594" font-size="9" fill="#6c757d" text-anchor="middle">pick a site, then a command</text>
+
+  <rect x="1036" y="602" width="368" height="28" rx="6" fill="#ffffff" stroke="#6c757d" stroke-width="1.5"/>
+  <text x="1220" y="614" font-size="11" fill="#343a40" text-anchor="middle" font-weight="bold">View Past Runs</text>
+  <text x="1220" y="626" font-size="9" fill="#6c757d" text-anchor="middle">open the runs history page</text>
+
+  <!-- ================= Run Detail row (full-width, &#167;7 idiom, static "last run" mode) ================= -->
+  <rect x="240" y="640" width="1180" height="240" rx="6" fill="#f8f9fa" stroke="#dee2e6"/>
+  <text x="256" y="666" font-size="14" font-weight="bold" fill="#343a40">Run Detail</text>
+  <text x="352" y="666" font-size="11" font-family="monospace" fill="#6c757d">run #1042</text>
+  <rect x="428" y="652" width="44" height="20" rx="10" fill="#d1e7dd"/>
+  <text x="450" y="666" font-size="10" fill="#146c43" text-anchor="middle" font-weight="bold">OK</text>
+  <text x="1404" y="666" font-size="11" fill="#6c757d" text-anchor="end">GET /api/results/:id</text>
+
+  <!-- left half: &#167;6 plot-type chips + time-series chart -->
+  <rect x="252" y="676" width="596" height="196" rx="6" fill="#ffffff" stroke="#dee2e6"/>
+  <text x="268" y="700" font-size="13" font-weight="bold" fill="#343a40">CPU / RAM over time</text>
+  <rect x="430" y="686" width="64" height="20" rx="10" fill="#0d6efd"/>
+  <text x="462" y="700" font-size="10" fill="#ffffff" text-anchor="middle" font-weight="bold">barplot</text>
+  <rect x="502" y="686" width="60" height="20" rx="10" fill="#e9ecef" stroke="#ced4da"/>
+  <text x="532" y="700" font-size="10" fill="#495057" text-anchor="middle">scatter</text>
+  <rect x="570" y="686" width="38" height="20" rx="10" fill="#e9ecef" stroke="#ced4da"/>
+  <text x="589" y="700" font-size="10" fill="#495057" text-anchor="middle">pie</text>
+  <text x="832" y="700" font-size="11" fill="#6c757d" text-anchor="end">t = s since start (0&#8211;12)</text>
+  <text x="268" y="714" font-size="10" fill="#6c757d">chart type from command chart_type (barplot | scatter | pie) &#8212; per run</text>
+  <g stroke="#dee2e6" stroke-width="1">
+    <line x1="300" y1="732" x2="820" y2="732"/>
+    <line x1="300" y1="752" x2="820" y2="752"/>
+    <line x1="300" y1="772" x2="820" y2="772"/>
+    <line x1="300" y1="792" x2="820" y2="792"/>
+    <line x1="300" y1="812" x2="820" y2="812"/>
+  </g>
+  <g font-size="9" fill="#6c757d">
+    <text x="300" y="728">80%</text>
+    <text x="300" y="748">60%</text>
+    <text x="300" y="768">40%</text>
+    <text x="300" y="788">20%</text>
+    <text x="300" y="808">0%</text>
+  </g>
+  <polyline fill="none" stroke="#0d6efd" stroke-width="2"
+    points="320,804 390,798 460,792 530,796 600,786 670,780 740,776 800,772"/>
+  <polyline fill="none" stroke="#6610f2" stroke-width="2" stroke-dasharray="6 3"
+    points="320,772 390,764 460,756 530,750 600,744 670,738 740,736 800,734"/>
+  <!-- legend -->
+  <g font-size="10">
+    <line x1="300" y1="840" x2="326" y2="840" stroke="#0d6efd" stroke-width="3"/>
+    <text x="332" y="844" fill="#495057">CPU %</text>
+    <line x1="390" y1="840" x2="416" y2="840" stroke="#6610f2" stroke-width="3" stroke-dasharray="6 3"/>
+    <text x="422" y="844" fill="#495057">RAM % used</text>
+  </g>
+
+  <!-- right half: compact results mini-table -->
+  <rect x="864" y="676" width="540" height="196" rx="6" fill="#ffffff" stroke="#dee2e6"/>
+  <text x="880" y="700" font-size="13" font-weight="bold" fill="#343a40">Results (frozen snapshot)</text>
+  <text x="1388" y="700" font-size="11" fill="#6c757d" text-anchor="end">read-only</text>
+  <g font-size="10">
+    <rect x="880" y="708" width="508" height="22" fill="#e9ecef"/>
+    <g font-size="10" font-weight="bold" fill="#495057">
+      <text x="890" y="723">SERVER</text>
+      <text x="990" y="723">SITE</text>
+      <text x="1080" y="723">OS</text>
+      <text x="1150" y="723">STATUS</text>
+      <text x="1240" y="723">CPU</text>
+      <text x="1290" y="723">RAM</text>
+      <text x="1340" y="723">UPTIME</text>
+    </g>
+
+    <rect x="880" y="730" width="508" height="22" fill="#ffffff" stroke="#dee2e6"/>
+    <text x="890" y="745" fill="#495057">WIN-APP-01</text>
+    <text x="990" y="745" fill="#495057">US-EAST</text>
+    <text x="1080" y="745" fill="#495057">Windows</text>
+    <rect x="1150" y="736" width="44" height="16" rx="8" fill="#d1e7dd"/>
+    <text x="1172" y="748" fill="#146c43" text-anchor="middle" font-weight="bold">OK</text>
+    <text x="1240" y="745" fill="#495057">8.4%</text>
+    <text x="1290" y="745" fill="#495057">44%</text>
+    <text x="1340" y="745" fill="#6c757d">42d 7h</text>
+
+    <rect x="880" y="752" width="508" height="22" fill="#f8f9fa" stroke="#dee2e6"/>
+    <text x="890" y="767" fill="#495057">LIN-DB-01</text>
+    <text x="990" y="767" fill="#495057">US-EAST</text>
+    <text x="1080" y="767" fill="#495057">Linux</text>
+    <rect x="1150" y="758" width="44" height="16" rx="8" fill="#d1e7dd"/>
+    <text x="1172" y="770" fill="#146c43" text-anchor="middle" font-weight="bold">OK</text>
+    <text x="1240" y="767" fill="#495057">14.7%</text>
+    <text x="1290" y="767" fill="#495057">65%</text>
+    <text x="1340" y="767" fill="#6c757d">127d 3h</text>
+
+    <rect x="880" y="774" width="508" height="22" fill="#ffffff" stroke="#dee2e6"/>
+    <text x="890" y="789" fill="#495057">WIN-APP-02</text>
+    <text x="990" y="789" fill="#495057">EU-WEST</text>
+    <text x="1080" y="789" fill="#495057">Windows</text>
+    <rect x="1150" y="780" width="44" height="16" rx="8" fill="#d1e7dd"/>
+    <text x="1172" y="792" fill="#146c43" text-anchor="middle" font-weight="bold">OK</text>
+    <text x="1240" y="789" fill="#495057">6.9%</text>
+    <text x="1290" y="789" fill="#495057">34%</text>
+    <text x="1340" y="789" fill="#6c757d">18d 2h</text>
+
+    <rect x="880" y="796" width="508" height="22" fill="#f8f9fa" stroke="#dee2e6"/>
+    <text x="890" y="811" fill="#842029">LIN-WEB-01</text>
+    <text x="990" y="811" fill="#495057">EU-WEST</text>
+    <text x="1080" y="811" fill="#495057">Linux</text>
+    <rect x="1150" y="802" width="56" height="16" rx="8" fill="#f8d7da"/>
+    <text x="1178" y="814" fill="#842029" text-anchor="middle" font-weight="bold">FAIL</text>
+    <text x="1240" y="811" fill="#adb5bd">&#8212;</text>
+    <text x="1290" y="811" fill="#adb5bd">&#8212;</text>
+    <text x="1340" y="811" fill="#adb5bd">&#8212;</text>
+  </g>
+  <text x="880" y="844" font-size="10" fill="#6c757d">plot type per command &#8212; other commands may render as scatter or pie</text>
+
+  <!-- page footer -->
+  <text x="1420" y="894" font-size="10" fill="#adb5bd" text-anchor="end">wireframe 01 &#183; main dashboard &#183; 1440&#215;900 &#183; read-only</text>
+</svg>

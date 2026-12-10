@@ -4,7 +4,70 @@
  */
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const validate = require('../validate.js');
+
+describe('inferFieldType', () => {
+  test('maps JS values to schema type names', () => {
+    expect(validate.inferFieldType(1.5)).toBe('number');
+    expect(validate.inferFieldType('abc')).toBe('string');
+    expect(validate.inferFieldType(true)).toBe('boolean');
+    expect(validate.inferFieldType([1])).toBe('array');
+    expect(validate.inferFieldType({})).toBe('object');
+    expect(validate.inferFieldType(null)).toBe('string');
+  });
+});
+
+describe('updateCommandsConfig', () => {
+  let tmpDir, cfgPath;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmds-cfg-'));
+    cfgPath = path.join(tmpDir, 'commands.json');
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  test('creates command entry with empty chart_type and inferred field types', () => {
+    fs.writeFileSync(cfgPath, JSON.stringify({ commands: [], command_settings: {} }), 'utf8');
+    const out = validate.updateCommandsConfig('new_cmd', {
+      'CPU Usage (%)': '12 %', 'RAM Total (GB)': 8, Flag: true
+    }, cfgPath);
+    expect(out.commands).toContain('new_cmd');
+    const cs = out.command_settings.new_cmd;
+    expect(cs.chart_type).toBe(''); // empty default
+    expect(cs.fields).toEqual({ 'CPU Usage (%)': 'string', 'RAM Total (GB)': 'number', Flag: 'boolean' });
+  });
+
+  test('preserves user-set chart_type and explicit field types; fills empty ones', () => {
+    fs.writeFileSync(cfgPath, JSON.stringify({
+      commands: ['c'],
+      command_settings: { c: { chart_type: 'pie', fields: { A: 'number', B: '' } } }
+    }), 'utf8');
+    const out = validate.updateCommandsConfig('c', { A: '1', B: 'x', New: 2 }, cfgPath);
+    const cs = out.command_settings.c;
+    expect(cs.chart_type).toBe('pie');        // user value kept
+    expect(cs.fields.A).toBe('number');        // explicit type kept (not re-inferred)
+    expect(cs.fields.B).toBe('string');        // empty filled from output
+    expect(cs.fields.New).toBe('number');      // new field added
+  });
+
+  test('does not drop fields absent from the latest output', () => {
+    fs.writeFileSync(cfgPath, JSON.stringify({
+      commands: ['c'], command_settings: { c: { fields: { Old: 'string' } } }
+    }), 'utf8');
+    const out = validate.updateCommandsConfig('c', { Fresh: 'y' }, cfgPath);
+    expect(out.command_settings.c.fields).toEqual({ Old: 'string', Fresh: 'string' });
+  });
+
+  test('handles missing/corrupt config file gracefully', () => {
+    const out = validate.updateCommandsConfig('solo', { X: 1 }, cfgPath); // file absent
+    expect(out.commands).toEqual(['solo']);
+    expect(JSON.parse(fs.readFileSync(cfgPath, 'utf8')).command_settings.solo.fields.X).toBe('number');
+  });
+});
 
 describe('scanMockCoverage (real tree)', () => {
   test('scanMockCoverage returns an array with at least one entry', () => {

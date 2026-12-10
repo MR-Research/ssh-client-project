@@ -1,0 +1,45 @@
+---
+// Main dashboard (wireframes 01 + 02 combined): KPI hero row → Recent Runs +
+// Quick Actions → World Map + Servers by Site/OS → Run Console (live run:
+// KPI strip, filter chips, results table + activity log) → Run Detail row
+// (always visible, §7 idiom). All data is fetched client-side from the same-
+// origin /api proxy; static prerender shows loading/empty states.
+import Base from '../layouts/Base.astro';
+import KpiHero from '../components/KpiHero.jsx';
+import WorldMap from '../components/WorldMap.jsx';
+import FleetPanels from '../components/FleetPanels.jsx';
+import RunConsole from '../components/RunConsole.jsx';
+import RecentRuns from '../components/RecentRuns.jsx';
+import siteCoords from '../data/site-coords.json';
+---
+
+<Base title="SSH Ops Dashboard — Main" breadcrumb="Dashboard" active="dashboard">
+  <KpiHero client:load />
+
+  <section class="mt-4" aria-label="Recent runs and quick actions">
+    <RecentRuns client:load />
+  </section>
+
+  <section id="sites" class="mt-4" aria-label="Site locations and fleet breakdown">
+    <div class="row g-3">
+      <div class="col-lg-7">
+        <div class="dash-card h-100">
+          <div class="dash-card-head">
+            <span class="dash-card-title">World Map — Site Locations</span>
+            <span class="dash-card-meta">pin = site · GPS from servers.json, fallback site-coords.json</span>
+          </div>
+          <div class="px-3 pb-3">
+            <WorldMap client:only="react" fallback={siteCoords} height={400} />
+          </div>
+        </div>
+      </div>
+      <div class="col-lg-5" id="servers">
+        <FleetPanels client:load />
+      </div>
+    </div>
+  </section>
+
+  <section id="commands" class="mt-4">
+    <RunConsole client:load />
+  </section>
+</Base>

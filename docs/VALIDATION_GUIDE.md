@@ -62,11 +62,36 @@ npm validate
 1. The script loads `testserver.js` for connection details
 2. For each command in `commands.json`:
    - Checks if a valid mock already exists in `mock_data/<platform>/<script>.json`
-   - **If mock exists and is valid JSON** → skipped (reported as "skipped-valid")
+   - **If mock exists and is valid JSON** → skipped (reported as "skipped-valid"), but its `commands.json` field schema is re-synced from the mock
    - **If mock is missing or invalid** → executes the script on the test server via real SSH
    - **If execution succeeds** (output parses as JSON) → saves the response to `mock_data/<platform>/<script>.json`
    - **If execution fails** → reported as failed, mock is NOT updated
 3. Platform mismatch: if the test server is Linux but the command only has a PowerShell variant (or vice versa), it's reported as "not-validatable"
+
+### commands.json auto-generation
+
+On every successful validation (and on every skipped-valid re-sync), `validate.js` updates `commands.json` automatically:
+
+- The command name is added to the `commands` array if missing
+- `command_settings[name].chart_type` is created with an **empty default (`""`)** — set it manually to `"barplot"`, `"scatter"` or `"pie"`; validation never overwrites a value you chose
+- `command_settings[name].fields` maps **each result property name → data type** (`string`, `number`, `boolean`, `object`, `array`), inferred from the captured mock output. Fields with an empty (`""`) or missing type are filled in; types you set explicitly are preserved as overrides
+
+Example after validating `my_new_script`:
+
+```json
+{
+  "command_settings": {
+    "my_new_script": {
+      "chart_type": "",
+      "fields": {
+        "Disk Free (GB)": "number",
+        "Disk Total (GB)": "number",
+        "Health": "string"
+      }
+    }
+  }
+}
+```
 
 ### Output example:
 

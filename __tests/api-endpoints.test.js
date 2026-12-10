@@ -122,6 +122,20 @@ describe('API endpoints', () => {
     expect(typeof json.serverCommands).toBe('object');
   }, 20000);
 
+  test('GET / exposes commandCharts with chart_type + fields per command from commands.json', async () => {
+    const { status, body } = await httpGet(baseUrl + '/');
+    expect(status).toBe(200);
+    const json = JSON.parse(body);
+    expect(json.commandCharts).toBeDefined();
+    expect(typeof json.commandCharts).toBe('object');
+    const VALID = new Set(['barplot', 'scatter', 'pie', '']);
+    Object.values(json.commandCharts).forEach(schema => {
+      expect(typeof schema).toBe('object');
+      expect(VALID.has(schema.chart_type)).toBe(true);
+      expect(typeof schema.fields).toBe('object');
+    });
+  }, 20000);
+
   test('GET /sites without format returns 400', async () => {
     const { status, body } = await httpGet(baseUrl + '/sites');
     expect(status).toBe(400);

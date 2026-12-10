@@ -146,6 +146,68 @@ function saveMockResponse(platform, base, jsonString) {
 }
 
 /**
+ * Infer the schema type of a result field value.
+ * @param {*} value
+ * @returns {'string'|'number'|'boolean'|'object'|'array'}
+ */
+function inferFieldType(value) {
+  if (typeof value === 'number') return 'number';
+  if (typeof value === 'boolean') return 'boolean';
+  if (Array.isArray(value)) return 'array';
+  if (value !== null && typeof value === 'object') return 'object';
+  return 'string';
+}
+
+/**
+ * Register/update a command in commands.json with its rendering contract:
+ *  - the name is added to the `commands` array (if missing)
+ *  - command_settings[name].chart_type defaults to '' (empty) when unset —
+ *    an existing user-chosen value ('barplot'|'scatter'|'pie') is preserved
+ *  - command_settings[name].fields maps every captured result property to its
+ *    inferred data type; empty ('') or missing types are filled in, existing
+ *    non-empty types are treated as user-set and preserved. Fields absent from
+ *    the latest output are kept (other platform mocks may still produce them).
+ *
+ * @param {string} name - command name
+ * @param {object} jsonResponse - captured result object (mock json_response)
+ * @param {string} [configPath=COMMANDS_JSON_PATH] - commands.json path (testable)
+ * @returns {object} the updated config
+ */
+function updateCommandsConfig(name, jsonResponse, configPath) {
+  const target = configPath || COMMANDS_JSON_PATH;
+  let config = {};
+  try {
+    config = JSON.parse(fs.readFileSync(target, 'utf8'));
+  } catch (e) {
+    console.warn(`updateCommandsConfig: could not read ${target}: ${e.message}. Starting fresh.`);
+  }
+  if (!Array.isArray(config.commands)) config.commands = [];
+  if (!config.commands.includes(name)) config.commands.push(name);
+
+  if (!config.command_settings || typeof config.command_settings !== 'object') config.command_settings = {};
+  const settings = config.command_settings[name];
+  const cs = (settings && typeof settings === 'object') ? settings : {};
+
+  // chart_type: empty default; never overwrite a user-chosen value
+  if (cs.chart_type === undefined) cs.chart_type = '';
+
+  // fields: merge inferred types; fill empty/missing; preserve explicit types
+  const fields = (cs.fields && typeof cs.fields === 'object') ? cs.fields : {};
+  if (jsonResponse && typeof jsonResponse === 'object' && !Array.isArray(jsonResponse)) {
+    for (const [fieldName, value] of Object.entries(jsonResponse)) {
+      if (!Object.prototype.hasOwnProperty.call(fields, fieldName) || fields[fieldName] === '') {
+        fields[fieldName] = inferFieldType(value);
+      }
+    }
+  }
+  cs.fields = fields;
+  config.command_settings[name] = cs;
+
+  fs.writeFileSync(target, JSON.stringify(config, null, 2) + '\n', 'utf8');
+  return config;
+}
+
+/**
  * Run validations sequentially for all entries in plan.toRun.
  * @param {{toRun: Array, notValidatable: Array, skippedValid: Array}} plan
  * @param {object} testServer
@@ -197,6 +259,9 @@ async function runValidations(plan, testServer) {
         entry.base,
         JSON.stringify(resp.json_response, null, 2)
       );
+      // Register the command's rendering contract in commands.json:
+      // chart_type (empty default) + one field→type entry per result property.
+      updateCommandsConfig(entry.alias, resp.json_response);
       records.push({
         alias: entry.alias,
         platform: entry.platform,
@@ -241,9 +306,16 @@ async function main() {
   // 4) Plan
   const plan = planValidations(coverage, testServer);
 
-  // 5) Log skipped valid entries
+  // 5) Log skipped valid entries — also re-sync their commands.json schema from
+  // the existing valid mock (fills field types without touching chart_type).
   for (const entry of plan.skippedValid) {
     console.log(`Skipping ${entry.alias} (${entry.platform}) — valid mock exists`);
+    try {
+      const mockJson = JSON.parse(fs.readFileSync(entry.mockFile, 'utf8'));
+      updateCommandsConfig(entry.alias, mockJson);
+    } catch (e) {
+      console.warn(`Could not re-sync commands.json schema for ${entry.alias}: ${e.message}`);
+    }
   }
   console.log(`Skipped valid: ${plan.skippedValid.length} scripts have valid mocks`);
 
@@ -295,6 +367,8 @@ module.exports = {
   scanMockCoverage,
   planValidations,
   saveMockResponse,
+  inferFieldType,
+  updateCommandsConfig,
   runValidations,
   main
 };

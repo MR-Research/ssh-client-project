@@ -1,6 +1,18 @@
 {
   "commands": ["get_server_stats"],
-  "command_settings": {},
+  "command_settings": {
+    "get_server_stats": {
+      "chart_type": "barplot",
+      "fields": {
+        "CPU Usage (%)": "string",
+        "RAM Total (GB)": "number",
+        "RAM Used (GB)": "number",
+        "RAM Free (GB)": "number",
+        "RAM Usage (%)": "string",
+        "System Uptime": "string"
+      }
+    }
+  },
   "require_converttojson": true,
   "powershell_wrapper": true
 }

@@ -172,6 +172,8 @@ if (configObj && configObj.sites && Array.isArray(configObj.sites)) {
         server.siteName = site.site.name;
         server.siteId = site.site.id;
         server.siteTimezone = site.site.timezone || '';
+        if (site.site.lat !== undefined) server.siteLat = site.site.lat;
+        if (site.site.lon !== undefined) server.siteLon = site.site.lon;
         // Attach 4-level allowed_commands hierarchy for access control
         server._hierarchy = {
           topAllowed: configObj.allowed_commands || null,
@@ -192,6 +194,8 @@ if (configObj && configObj.sites && Array.isArray(configObj.sites)) {
 
 // Load scripts module and build command list at module top level (no race)
 const scriptLib = require('./lib/scripts');
+const results = require('./lib/results');
+const schemaLib = require('./lib/schema');
 command_list = scriptLib.buildCommandList(commandsConfig);
 
 /**
@@ -508,7 +512,10 @@ app.get('/', (req, res) => {
   allServers.forEach(server => {
     const existingSite = sites.find(s => s.id === server.siteId);
     if (!existingSite) {
-      sites.push({ id: server.siteId, name: server.siteName, timezone: server.siteTimezone, servers: [server.name] });
+      const entry = { id: server.siteId, name: server.siteName, timezone: server.siteTimezone, servers: [server.name] };
+      if (server.siteLat !== undefined) entry.lat = server.siteLat;
+      if (server.siteLon !== undefined) entry.lon = server.siteLon;
+      sites.push(entry);
     } else {
       if (!existingSite.servers.includes(server.name)) {
         existingSite.servers.push(server.name);
@@ -516,13 +523,16 @@ app.get('/', (req, res) => {
     }
   });
   const availableCommands = command_list.length > 0 ? scriptLib.listCommandNames(command_list) : [];
+  // Per-command rendering contract for the dashboard: chart_type (enum barplot/scatter/pie)
+  // and per-field data types, both from commands.json command_settings[name].
+  const commandCharts = schemaLib.buildSchemas(commandsConfig, availableCommands);
   const serverCommands = {};
   allServers.forEach(server => {
     serverCommands[server.name] = (commandsConfig.commands || []).filter(cmd =>
       scriptLib.validateCommandAccess(cmd, server._hierarchy, commandsConfig).allowed
     );
   });
-  res.json({ success: true, totalSites: totalSites, siteIdentifiers: sites, availableServers: allServers.map(s => s.name), availableCommands: availableCommands, serverCommands: serverCommands });
+  res.json({ success: true, totalSites: totalSites, siteIdentifiers: sites, availableServers: allServers.map(s => s.name), availableCommands: availableCommands, commandCharts: commandCharts, serverCommands: serverCommands });
 });
 
 // GET /sites
@@ -553,9 +563,7 @@ app.get('/sites', (req, res) => {
 
   res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
   const summarize = req.query.summarize === 'true';
-  const writer = summarize
-    ? createSummarizeWriter(res, summarizeWindowMs, pending)
-    : createNDJSONWriter(res);
+  const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, pending) : createNDJSONWriter(res), pending);
 
   execPlan.forEach(({server, cmd, allowed}) => {
     const allAllowedForServer = cmds.filter(c => scriptLib.validateCommandAccess(c.name, server._hierarchy, commandsConfig).allowed).map(c => c.name);
@@ -606,9 +614,7 @@ app.get('/sites/site/:id', (req, res) => {
 
       res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
       const summarize = req.query.summarize === 'true';
-      const writer = summarize
-        ? createSummarizeWriter(res, summarizeWindowMs, cmds.length)
-        : createNDJSONWriter(res);
+      const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, cmds.length) : createNDJSONWriter(res), cmds.length);
       let completed = 0;
       const pending = cmds.length;
 
@@ -654,9 +660,7 @@ app.get('/sites/site/:id', (req, res) => {
 
     res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
     const summarize = req.query.summarize === 'true';
-    const writer = summarize
-      ? createSummarizeWriter(res, summarizeWindowMs, cmds.length)
-      : createNDJSONWriter(res);
+    const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, cmds.length) : createNDJSONWriter(res), cmds.length);
     let completed = 0;
     const pending = cmds.length;
 
@@ -724,9 +728,7 @@ app.get('/sites/site/:id/servers', (req, res) => {
 
       res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
       const summarize = req.query.summarize === 'true';
-      const writer = summarize
-        ? createSummarizeWriter(res, summarizeWindowMs, pending)
-        : createNDJSONWriter(res);
+      const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, pending) : createNDJSONWriter(res), pending);
 
       execPlan.forEach(({server, cmd, allowed}) => {
         const allAllowedForServer = cmds.filter(c => scriptLib.validateCommandAccess(c.name, server._hierarchy, commandsConfig).allowed).map(c => c.name);
@@ -780,9 +782,7 @@ app.get('/sites/site/:id/servers', (req, res) => {
 
     res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
     const summarize = req.query.summarize === 'true';
-    const writer = summarize
-      ? createSummarizeWriter(res, summarizeWindowMs, pending)
-      : createNDJSONWriter(res);
+    const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, pending) : createNDJSONWriter(res), pending);
 
     execPlan.forEach(({server, cmd, allowed}) => {
       const allAllowedForServer = cmds.filter(c => scriptLib.validateCommandAccess(c.name, server._hierarchy, commandsConfig).allowed).map(c => c.name);
@@ -839,9 +839,7 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
 
         res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
         const summarize = req.query.summarize === 'true';
-        const writer = summarize
-          ? createSummarizeWriter(res, summarizeWindowMs, cmds.length)
-          : createNDJSONWriter(res);
+        const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, cmds.length) : createNDJSONWriter(res), cmds.length);
         let completed = 0;
         const pending = cmds.length;
 
@@ -889,9 +887,7 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
 
     res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
     const summarize = req.query.summarize === 'true';
-    const writer = summarize
-      ? createSummarizeWriter(res, summarizeWindowMs, cmds.length)
-      : createNDJSONWriter(res);
+    const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, cmds.length) : createNDJSONWriter(res), cmds.length);
     let completed = 0;
     const pending = cmds.length;
 
@@ -924,6 +920,23 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
   res.status(404).json({ success: false, message: 'Server not found in specified site' });
 });
 
+// ── Past runs (read-only) ──────────────────────────────────────────────
+// Exempt from requireJsonFormat (consistent with the root endpoint): these are
+// pure reads of the shared results/ store, not execution endpoints.
+
+// GET /results — list past runs (newest first)
+app.get('/results', (req, res) => {
+  const limit = req.query.limit;
+  res.json({ success: true, runs: results.listRuns(limit) });
+});
+
+// GET /results/:id — one past run: manifest + its stored NDJSON envelopes
+app.get('/results/:id', (req, res) => {
+  const run = results.loadRun(req.params.id);
+  if (!run) return res.status(404).json({ success: false, message: 'Run not found' });
+  res.json({ success: true, manifest: run.manifest, results: run.results });
+});
+
 // Start server only when run directly (testable: require('./server') gets app without starting)
 const PORT = process.env.PORT || 3000;
 
@@ -931,6 +944,7 @@ const PORT = process.env.PORT || 3000;
  * Module-level start function — extracted for testability.
  */
 function startServer() {
+  results.pruneRuns();
   app.listen(PORT, () => {
     console.log(`Express.js API server running on port ${PORT}`);
     if (mockMode) {
@@ -958,4 +972,4 @@ function parseNDJSONWire(raw) {
 
 if (require.main === module) startServer();
 
-module.exports = { app, startServer, loadScripts: () => {}, getCommandList, connectAndExecute, createNDJSONWriter, createSummarizeWriter, requireJsonFormat, commandsConfig, summarizeWindowMs, getState: () => ({ allServers, totalSites, command_list, convertToJson, queueLength, serverQueueLength, mockMode, summarizeWindowMs, activeConnections: activeClients.size }), MOCK_ERROR_RE, parseNDJSONWire, getMockErrors: () => mockErrors, getMockSuccessKeys: () => Object.keys(mockSuccessRaw) };
+module.exports = { app, startServer, loadScripts: () => {}, getCommandList, connectAndExecute, createNDJSONWriter, createSummarizeWriter, requireJsonFormat, commandsConfig, summarizeWindowMs, getState: () => ({ allServers, totalSites, command_list, convertToJson, queueLength, serverQueueLength, mockMode, summarizeWindowMs, activeConnections: activeClients.size }), MOCK_ERROR_RE, parseNDJSONWire, getMockErrors: () => mockErrors, getMockSuccessKeys: () => Object.keys(mockSuccessRaw), results };

@@ -4,10 +4,15 @@
   "description": "Batch remote script execution and result gathering to gather information about linux and windows in a multiple-site environment",
   "main": "index.js",
   "scripts": {
+    "start": "node server.js",
     "test": "jest",
     "mock": "node mock-server.js",
     "validate": "node validate.js",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "frontend:install": "npm install --prefix frontend",
+    "frontend:dev": "npm --prefix frontend run dev",
+    "frontend:build": "npm --prefix frontend run build",
+    "frontend": "npm --prefix frontend run build && npm --prefix frontend run start"
   },
   "keywords": [],
   "author": "",

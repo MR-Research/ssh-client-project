@@ -184,7 +184,9 @@ Command configuration with **global** and **per-command** options:
 ```json
 {
   "commands": ["get_server_stats"],
-  "command_settings": {},
+  "command_settings": {
+    "get_server_stats": { "chart_type": "barplot" }
+  },
   "require_converttojson": true,
   "powershell_wrapper": true
 }
@@ -195,9 +197,11 @@ Command configuration with **global** and **per-command** options:
 | Key | Type | Description |
 |-----|------|-------------|
 | `commands` | array | Array of command names (each name is the script base name for file lookup) |
-| `command_settings` | object | Optional per-command overrides for `powershell_wrapper` and `require_converttojson` |
+| `command_settings` | object | Optional per-command overrides for `powershell_wrapper`, `require_converttojson` and `chart_type` |
 | `require_converttojson` | boolean | Append `\| ConvertTo-Json` to PS1 scripts that lack it |
 | `powershell_wrapper` | boolean | Wrap PS1 scripts in `powershell -EncodedCommand` for Windows SSH exec |
+
+**`chart_type`** (optional, per-command): tells the dashboard how to render that command's results. Supported values: `barplot`, `scatter`, `pie`. Unknown values are ignored. The dashboard also receives the map via `GET /` → `commandCharts` (e.g. `{ "get_server_stats": "barplot" }`); commands without a `chart_type` fall back to a barplot.
 
 **Per-command configuration**:
 
@@ -291,11 +295,22 @@ Execute for **all servers** within a site.
 
 Execute for a **specific server** by name within a site.
 
-All execution endpoints stream **NDJSON** (one chunk per server per command) with `Transfer-Encoding: chunked`.
+All execution endpoints stream **NDJSON** (one line per server per command) with `Transfer-Encoding: chunked`.
+
+### GET `/results` · GET `/results/:id`
+
+Read-only past-runs API (recorded by the dashboard's shared persistence — see
+"Past Runs" under Mock Mode / Dashboard sections). Exempt from the
+`?format=json` gate (pure reads, like the root endpoint).
+
+- `GET /results[?limit=50]` → `{ success, runs: [manifest] }` — manifests:
+  `{ id, startedAt, finishedAt, status, endpoint, query, expected, received, succeeded, failed }`, newest first
+- `GET /results/:id` → `{ success, manifest, results: [envelopes] }` — the run's
+  raw NDJSON envelopes (identical schema to the stream); `404` for unknown ids
 
 ## NDJSON Response Convention
 
-Wire format: `<hex-length>\r\n<json-line>\r\n` per chunk (hex length counts the JSON line including its trailing newline).
+Wire format: **one LF-terminated JSON line per result** (`JSON.stringify(result) + "\n"`). The HTTP responses use `Transfer-Encoding: chunked`; the hex-length lines an observer might see on a raw TCP socket are just the chunked-transfer encoding — **browsers and HTTP clients decode them transparently and receive plain NDJSON**. Client parsers only need to split on `\n` and `JSON.parse` each complete line (see the dashboard's `frontend/src/lib/ndjson-stream.js`).
 
 Each chunk envelope:
 
@@ -430,6 +445,44 @@ Metadata is **inferred from file location**:
 
 Add `mock_error: "<fixture-id>"` to any server in `servers.json` to select a specific error fixture.
 
+## Dashboard Frontend
+
+A **read-only** monitoring dashboard (Express.js server + Astro 7 + React 19
+islands + Bootstrap 5.3 + ApexCharts + Leaflet) lives in `frontend/`:
+
+- **Main dashboard** (`/`): KPI hero, world map of sites (GPS from
+  `servers.json` `site.lat`/`site.lon` + a fallback coord table), servers by
+  site/OS, a run console (scope + command + summarize/raw modes, live NDJSON
+  streaming, activity log, filter chips), Run Detail chart row, recent runs
+  and quick actions
+- **Past runs** (`/runs`, detail via `/runs#run/<id>`): every client's runs
+  are recorded by the **backend** into the shared `results/` directory
+  (`results/<runId>/run-manifest.json` + `results.ndjson`, pruned by
+  `RESULTS_MAX_RUNS`/`RESULTS_RETENTION_DAYS`) and browsable via
+  `GET /results`
+- **Chart types per command**: `commands.json` `command_settings.<cmd>`
+  `chart_type` (`barplot`/`scatter`/`pie`; empty = barplot) and `fields`
+  (per-property data types) drive widget choice and value coercion — see the
+  rendering contract in `docs/IMPLEMENTATION_PLAN.md`
+- Same-origin access to the API through an `/api` proxy in both dev (Vite
+  plugin) and prod (frontend Express server) — no CORS configuration needed
+
+Quick start (mock topology, no SSH):
+
+```bash
+npm run frontend:install
+cp servers.json.example servers.json   # edit topology if desired
+npm run mock                           # backend with fixtures on :3000
+npm run frontend:dev                   # dashboard + HMR on :4321
+# production-style:
+npm run frontend                        # build + serve on :8080
+```
+
+Env: `BACKEND_URL` (api upstream, default `http://localhost:3000`),
+`PUBLIC_API_BASE` (default `/api`), `FRONTEND_PORT` (default `8080`),
+`RESULTS_*` (persistence tuning). Layout intent: `docs/wireframes/` +
+`docs/wireframes/STYLE.md`.
+
 ## Validation (`npm validate`)
 
 Validate scripts against a real test server before pushing to production:
@@ -441,7 +494,10 @@ npm validate
 - Copy `testserver.example.js` → `testserver.js` (gitignored) with the test server's credentials
 - For each command × platform variant: existing valid mocks are **skipped**; missing ones are **executed** over real SSH
 - Successful output is saved to `mock_data/<platform>/<script>.json`
+- Each successful (and each skipped-valid) command is also synced into `commands.json`: name registered, `chart_type` created with an empty default, and every result property mapped to its inferred data type (user-set values are preserved)
 - Exit code `0` = all executed validations passed; `1` = failures or missing `testserver.js`
+
+See `docs/VALIDATION_GUIDE.md` and the "Adding New Scripts" section below.
 
 ## Playwright E2E Testing
 
@@ -496,7 +552,7 @@ npm run e2e       # Playwright (12 browser scenarios)
 5. **SSH Execution** — Script is sent via `conn.exec()`. On Windows with the wrapper, the command is a single `powershell -EncodedCommand <base64>` line.
 6. **Output Capture** — stdout and stderr are collected from the SSH stream.
 7. **Response Finalization** — stdout is parsed as JSON → `json_response`. On parse failure, stderr (or a descriptive message) populates `_ssh_error`.
-8. **NDJSON Streaming** — Results stream as hex-length-framed NDJSON chunks. `command_list` contains names only.
+8. **NDJSON Streaming** — Results stream as plain NDJSON lines (LF-terminated) over chunked HTTP. `command_list` contains names only.
 9. **Connection Cleanup** — A `settle()` guard ensures `conn.close()` and queue dequeue on every exit path (success, error, timeout).
 
 ## lib/scripts.js API
@@ -516,24 +572,48 @@ npm run e2e       # Playwright (12 browser scenarios)
 
 ## Adding New Scripts
 
-### Windows (PowerShell)
+The recommended path validates the script against a real test server and
+auto-generates its mock fixture **and** its `commands.json` contract. See
+`docs/VALIDATION_GUIDE.md` for the full pipeline mechanics.
 
-1. Create: `scripts/ps1/<name>.ps1`
-2. Output a PowerShell object (use `ConvertTo-Json` at the end, or rely on `require_converttojson`)
-3. Register in `commands.json`:
+1. **Write the script** (must emit JSON on stdout):
+   - Windows: `scripts/ps1/<name>.ps1` — output a PowerShell object with
+     `ConvertTo-Json` at the end (or rely on `require_converttojson`)
+   - Linux: `scripts/bash/<name>.sh` — print a single JSON line
+2. **Register the command** — add `<name>` to the `commands` **array** in
+   `commands.json`, and to `allowed_commands` at whichever hierarchy levels
+   should authorize it (top / site / server):
    ```json
-   { "commands": { "<name>": "<name>" }, "powershell_wrapper": true }
+   { "commands": ["get_server_stats", "<name>"], "powershell_wrapper": true }
    ```
-4. Add mock data: `mock_data/ps1/<name>.json`
-
-### Linux (Bash)
-
-1. Create: `scripts/bash/<name>.sh` — must print a single JSON line
-2. Register in `commands.json`:
-   ```json
-   { "commands": { "<name>": "<name>" } }
+3. **Configure a test server** — `cp testserver.example.js testserver.js`
+   (gitignored) and fill in credentials; `platform` selects which flavor is
+   validated (`windows` → ps1, `linux` → bash)
+4. **Validate** — run:
+   ```bash
+   npm validate
    ```
-3. Add mock data: `mock_data/bash/<name>.json`
+   On success this saves `mock_data/<ps1|bash>/<name>.json` from the real
+   output **and auto-updates `commands.json`**:
+   - adds `command_settings.<name>` with `chart_type` (**empty default** — set
+     it to `barplot`, `scatter` or `pie` yourself; validation never overwrites
+     your choice) and
+   - one `fields` entry per result property, inferred from the captured JSON
+     (`string` / `number` / `boolean` / `object` / `array`; empty `""` types
+     get filled, explicit types are kept as overrides)
+5. **Set the rendering contract** — edit `chart_type` and (optionally) field
+   types in `commands.json`; the dashboard renders each result with the widget
+   matching `chart_type` and coerces values per `fields` (`"8.42 %"` → `8.42`)
+6. **Verify without SSH** — add the server to `servers.json` with matching
+   `allowed_commands`, run `npm run mock`, and check
+   `GET /sites?format=json&commandName=<name>` streams from your fixture
+7. **Run the safety net** — `npm test` (and `npm run e2e`). Future
+   `npm validate` runs skip your now-valid mock but re-sync its field schema
+
+> Adding the mock fixture **manually** (`mock_data/<ps1|bash>/<name>.json`,
+> containing the raw JSON string the script prints) is also possible — the
+> pipeline still auto-fills the `commands.json` contract on the next skipped-
+> valid re-sync.
 
 ### Per-Command Overrides
 
@@ -554,10 +634,14 @@ For commands that need different behavior than the globals:
 | Command | Description |
 |---------|-------------|
 | `npm start` | Start the real SSH server (port 3000) |
-| `npm test` | Run Jest test suite (109 tests) |
+| `npm test` | Run Jest test suite (152 tests, 9 suites) |
 | `npm run mock` | Start mock-mode server (full pipeline, no SSH) |
 | `npm run e2e` | Run Playwright browser E2E tests |
 | `npm validate` | Validate scripts on test server, save mock fixtures |
+| `npm run frontend:install` | Install the dashboard frontend dependencies |
+| `npm run frontend:dev` | Astro dev server with HMR (port 4321, `/api` proxy) |
+| `npm run frontend:build` | Build the static dashboard into `frontend/dist` |
+| `npm run frontend` | Build + serve the dashboard (port 8080) |
 
 ## Development
 

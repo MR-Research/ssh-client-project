@@ -1,0 +1,17 @@
+---
+// Past runs page (wireframe 03): RunList island (Panel A) and the
+// hash-routed RunDetail view (Panel B) at /runs#run/<id>. Both islands read
+// the same hash route; the list hides while a detail is open. Static output —
+// detail loading is entirely client-side, no navigation.
+import Base from '../layouts/Base.astro';
+import RunList from '../components/RunList.jsx';
+import RunDetail from '../components/RunDetail.jsx';
+import siteCoords from '../data/site-coords.json';
+---
+
+<Base title="SSH Ops Dashboard — Past Runs" breadcrumb="Runs" active="runs">
+  <div class="d-flex flex-column gap-3">
+    <RunList client:load />
+    <RunDetail client:load fallback={siteCoords} />
+  </div>
+</Base>
