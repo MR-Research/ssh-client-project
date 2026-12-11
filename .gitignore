@@ -2,6 +2,7 @@
 node_modules/
 package-lock.json
 servers.json
+servers.test.json
 coverage/
 testserver.js
 

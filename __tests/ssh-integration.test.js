@@ -3,23 +3,28 @@
  * 
  * These tests connect to an actual SSH server using credentials
  * provided via environment variables. They do NOT use mocks.
- * 
+ *
+ * ⚠️ ABSOLUTE RESTRICTION: these tests may ONLY connect to the sanctioned
+ * test servers (10.0.0.x lab hosts, or loopback). Connecting to any other
+ * host (e.g. real fleet hosts from servers.json) is a hard failure — the
+ * suite aborts before any socket is opened.
+ *
  * Credentials can be set via environment variables (preferred over .env):
- *   - TEST_SSH_HOST  (default: from .env)
+ *   - TEST_SSH_HOST  (must match ^10\.0\.0\.<n>$ or be loopback)
  *   - TEST_SSH_PORT  (default: from .env)
  *   - TEST_SSH_USER  (default: from .env)
  *   - TEST_SSH_PASSWORD (default: from .env)
  *   - TEST_SSH_COMMAND (default: from .env)
  *   - TEST_SSH_PLATFORM (default: windows)
- * 
- * To use a different test server, set these before running:
- *   export TEST_SSH_HOST=your_host
- *   export TEST_SSH_USER=your_user
- *   export TEST_SSH_PASSWORD=your_password
- *   export TEST_SSH_COMMAND=your_command
- * 
- * The default credentials (from .env) are intended for
- * testing purposes against the provided Windows OpenSSH server.
+ *
+ * Sanctioned test servers (see servers.test.json):
+ *   - 10.0.0.40  (linux,   user mrrobot)
+ *   - 10.0.0.215 (windows, user Administrator)
+ *
+ * Example:
+ *   export TEST_SSH_HOST=10.0.0.215
+ *   export TEST_SSH_USER=Administrator
+ *   export TEST_SSH_PASSWORD=...
  */
 
 const { Client } = require('ssh2');
@@ -51,11 +56,35 @@ const hasCredentials =
   TEST_CONFIG.password;
 
 /**
+ * ABSOLUTE RESTRICTION guard: only the sanctioned 10.0.0.x test-subnet hosts
+ * (see servers.test.json) and loopback addresses may ever be contacted by
+ * this suite. Anything else is a configuration error and aborts the run with
+ * a failure BEFORE any connection is attempted.
+ */
+const ALLOWED_HOST_RE = /^(10\.0\.0\.\d{1,3}|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|localhost)$/;
+function assertHostAllowed(host) {
+  if (!host || ALLOWED_HOST_RE.test(host)) return;
+  throw new Error(
+    `SAFETY VIOLATION: TEST_SSH_HOST=${host} is not a sanctioned test server.\n` +
+    `Tests may ONLY connect to the 10.0.0.x test lab (10.0.0.40 linux, ` +
+    `10.0.0.215 windows — see servers.test.json) or loopback. ` +
+    `Refusing to open any connection.`
+  );
+}
+
+/**
  * File-level setup. Individual tests self-guard on `hasCredentials` and
  * `TEST_SSH_PLATFORM`, so the whole file stays runnable without credentials
  * (jest has no `jest.skip()` — calling it here would abort the entire suite).
  */
 beforeAll((done) => {
+  if (TEST_CONFIG.host) {
+    try {
+      assertHostAllowed(TEST_CONFIG.host);
+    } catch (err) {
+      return done(err); // hard-fail the suite before any connection
+    }
+  }
   if (!hasCredentials) {
     console.log('⚠️  No SSH credentials provided - real-SSH tests will skip');
     console.log('   Set TEST_SSH_HOST, TEST_SSH_USER, TEST_SSH_PASSWORD to test against a server');

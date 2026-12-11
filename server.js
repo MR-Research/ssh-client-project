@@ -62,8 +62,13 @@ function serverDequeue() {
   if (callback) callback();
 }
 
-// Load server configuration from JSON file
-const serversConfigPath = path.join(__dirname, 'servers.json');
+// Load server configuration from JSON file.
+// SERVERS_FILE overrides the path — used to point the app (and mocks) at the
+// sanctioned test topology (servers.test.json, 10.0.0.x hosts only) so no run
+// ever touches the real fleet in servers.json.
+const serversConfigPath = process.env.SERVERS_FILE
+  ? path.resolve(process.env.SERVERS_FILE)
+  : path.join(__dirname, 'servers.json');
 let allServers = [];
 let totalSites = 0;
 let siteIndexMap = {};

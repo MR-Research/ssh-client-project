@@ -7,6 +7,7 @@
     "start": "node server.js",
     "test": "jest",
     "mock": "node mock-server.js",
+    "mock:test": "SERVERS_FILE=servers.test.json node mock-server.js",
     "validate": "node validate.js",
     "e2e": "playwright test",
     "frontend:install": "npm install --prefix frontend",

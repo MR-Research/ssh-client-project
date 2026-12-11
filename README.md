@@ -512,6 +512,26 @@ npm run e2e
 
 ## Testing
 
+### ⚠️ Absolute restriction: test servers only
+
+Tests and ad-hoc verification runs may **never** connect to the real fleet
+hosts declared in `servers.json`. They only ever target the sanctioned test
+lab declared in `servers.test.json` (gitignored — contains credentials):
+
+| Server | Host | Platform |
+|--------|------|----------|
+| Test Server 1 | `10.0.0.40` | linux |
+| Test Server 2 | `10.0.0.215` | windows |
+
+Enforcement (test-safe regexes verified by `__tests/test-safety.test.js`):
+
+- `ssh-integration.test.js` hard-fails in `beforeAll` unless `TEST_SSH_HOST`
+  is `10.0.0.x` or loopback — no socket is ever opened for any other host.
+- Set `SERVERS_FILE=servers.test.json` to point the backend (or
+  `npm run mock:test`) at the test topology without touching `servers.json`.
+- `__tests/test-safety.test.js` pins all of the above so the guard survives
+  refactors.
+
 ### Run All Tests
 
 ```bash
