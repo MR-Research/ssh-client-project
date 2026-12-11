@@ -11,6 +11,17 @@ const durationOf = r => {
   return `${((new Date(r.finishedAt) - new Date(r.startedAt)) / 1000).toFixed(1)} s`;
 };
 
+/** Distinct commands a run covered: manifest query.commandName ('all' → "all"),
+ *  plus any per-result commands observed in the run's rows (mixed runs). */
+const commandsOf = r => {
+  const names = new Set();
+  (r.query?.commandNames || (r.query?.commandName ? [r.query.commandName] : [])).forEach(n => names.add(n));
+  (r.rows || []).forEach(x => { if (x?.command) names.add(x.command); });
+  if (!names.size) return 'all';
+  const list = [...names];
+  return list.length === 1 ? (list[0] === 'all' ? 'all' : list[0]) : `all (${list.filter(n => n !== 'all').join(', ')})`;
+};
+
 export default function RecentRuns() {
   const [runs, setRuns] = useState(null);
   const [error, setError] = useState(null);
@@ -57,7 +68,7 @@ export default function RecentRuns() {
                     <tr>
                       <th scope="col">Started</th>
                       <th scope="col">Run</th>
-                      <th scope="col">Command</th>
+                      <th scope="col">Commands</th>
                       <th scope="col">Servers</th>
                       <th scope="col">Result</th>
                       <th scope="col">Duration</th>
@@ -71,7 +82,7 @@ export default function RecentRuns() {
                       <tr key={r.id}>
                         <td>{r.startedAt ? new Date(r.startedAt).toLocaleString() : '—'}</td>
                         <td className="font-monospace">{r.id.slice(-14)}</td>
-                        <td>{r.query?.commandName || 'all'}</td>
+                        <td className="text-nowrap">{commandsOf(r)}</td>
                         <td>{r.received}/{r.expected}</td>
                         <td>
                           {r.succeeded > 0 && <span className="badge badge-ok rounded-pill">{r.succeeded} ok</span>}{' '}

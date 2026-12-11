@@ -3,15 +3,17 @@
 // + status badge over "GET /api/results/:id", a compact KPI card row (manifest
 // counters + summarizeRows averages over the stored envelopes), a ChartHost
 // row (plot-type chips + ApexCharts per the command's chart_type, envelopes
-// coerced via coerceEnvelope), a frozen results table, and a small Leaflet map
-// thumbnail of the included sites. ✕ returns to the list.
+// coerced via coerceResult against each row's command schema), a
+// GenericResultsTable ("Results by command" selector drives its all/pinned
+// mode), and a small Leaflet map thumbnail of the included sites. ✕ returns
+// to the list.
 import { useEffect, useState } from 'react';
 import { discover, getRun } from '../lib/api';
-import { coerceEnvelope, coerceResult, fieldsFor } from '../lib/schema';
+import { coerceResult, fieldsFor } from '../lib/schema';
 import { summarizeRows, formatUptime } from '../lib/metrics';
 import { useRunHash } from '../lib/use-hash-route';
 import ChartHost from './ChartHost.jsx';
-import ServerTable from './ServerTable.jsx';
+import GenericResultsTable from './GenericResultsTable.jsx';
 import WorldMap from './WorldMap.jsx';
 
 export default function RunDetail({ fallback = {} }) {
@@ -19,6 +21,7 @@ export default function RunDetail({ fallback = {} }) {
   const [disc, setDisc] = useState(null);
   const [run, setRun] = useState(null);
   const [error, setError] = useState(null);
+  const [pinnedCmd, setPinnedCmd] = useState('');
 
   // Discovery once (commandCharts + site coords for the map thumbnail).
   useEffect(() => {
@@ -38,6 +41,7 @@ export default function RunDetail({ fallback = {} }) {
     let alive = true;
     setRun(null);
     setError(null);
+    setPinnedCmd('');
     getRun(runId)
       .then(r => alive && setRun(r))
       .catch(e => alive && setError(String(e?.message || e)));
@@ -47,21 +51,24 @@ export default function RunDetail({ fallback = {} }) {
   if (!runId) return null;
 
   const cc = disc?.commandCharts || {};
-  // Stored envelopes → display rows, coerced against the rendering contract.
+  // Stored envelopes → display rows; each envelope is coerced against the
+  // schema of ITS OWN command before flattening (multi-command runs).
   const rows = (run?.results || []).map(env => {
-    const c = coerceEnvelope(cc, env);
-    const fields = fieldsFor(cc, c.commandName);
+    const command = env?.commandName || '';
     return {
-      command: c.commandName || '',
-      platform: c.server?.platform || '',
-      host: c.server?.host || '',
-      serverId: c.server?.name || '',
-      site: c.server?.site || '',
-      status: c._ssh_status === true,
-      error: c._ssh_error || null,
-      metrics: coerceResult(fields, c.json_response || {})
+      command,
+      platform: env?.server?.platform || '',
+      host: env?.server?.host || '',
+      serverId: env?.server?.name || '',
+      site: env?.server?.site || '',
+      status: env?._ssh_status === true,
+      error: env?._ssh_error || null,
+      metrics: coerceResult(fieldsFor(cc, command), env?.json_response || {})
     };
   });
+  // Commands actually present in this run's results, in order of appearance —
+  // options for the "Results by command" selector.
+  const presentCommands = [...new Set(rows.map(r => r.command).filter(Boolean))];
 
   const m = run?.manifest;
   const sum = summarizeRows(rows);
@@ -148,15 +155,36 @@ export default function RunDetail({ fallback = {} }) {
               </div>
             </div>
 
-            {/* Frozen results table */}
+            {/* Results table (GenericResultsTable): mode ALL when the
+                "Results by command" selector is on All commands, mode PINNED
+                (one column per declared field of the picked command) otherwise. */}
             <div className="dash-card mb-3">
               <div className="dash-card-head">
                 <span className="dash-card-title">Results Table</span>
                 <span className="dash-card-meta">{rows.length} row(s) · frozen snapshot from results.ndjson</span>
               </div>
+              <div className="d-flex align-items-center gap-2 px-3 pb-2">
+                <label className="small" htmlFor="rd-table-command" style={{ color: '#6c757d' }}>Results by command</label>
+                <select
+                  id="rd-table-command"
+                  className="form-select form-select-sm"
+                  style={{ width: 'auto' }}
+                  value={pinnedCmd}
+                  onChange={e => setPinnedCmd(e.target.value)}
+                  aria-label="Show results for all commands or a single command"
+                >
+                  <option value="">All commands</option>
+                  {presentCommands.map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </div>
               <div className="px-3 pb-3">
                 <div className="overflow-auto" style={{ maxHeight: 340 }}>
-                  <ServerTable rows={rows} showUpdated={false} />
+                  <GenericResultsTable
+                    rows={rows}
+                    commandCharts={cc}
+                    pinnedCommand={pinnedCmd || null}
+                    showUpdated={false}
+                  />
                 </div>
               </div>
             </div>

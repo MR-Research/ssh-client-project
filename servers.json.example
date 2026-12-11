@@ -1,5 +1,8 @@
 {
-  "allowed_commands": ["get_server_stats"],
+  "allowed_commands": [
+    "get_server_stats",
+    "multi_cmd_demo"
+  ],
   "sites": [
     {
       "site": {
@@ -7,9 +10,12 @@
         "id": "US-EAST",
         "timezone": "America/New_York",
         "lat": 38.9,
-        "lon": -77.0
+        "lon": -77
       },
-      "allowed_commands": ["get_server_stats"],
+      "allowed_commands": [
+        "get_server_stats",
+        "multi_cmd_demo"
+      ],
       "servers": [
         {
           "name": "WIN-APP-01",
@@ -18,7 +24,10 @@
           "user": "Administrator",
           "password": "your-password-here",
           "platform": "windows",
-          "allowed_commands": ["get_server_stats"]
+          "allowed_commands": [
+            "get_server_stats",
+            "multi_cmd_demo"
+          ]
         },
         {
           "name": "LIN-DB-01",
@@ -27,7 +36,10 @@
           "user": "root",
           "password": "your-password-here",
           "platform": "linux",
-          "allowed_commands": ["get_server_stats"]
+          "allowed_commands": [
+            "get_server_stats",
+            "multi_cmd_demo"
+          ]
         }
       ]
     },
@@ -39,7 +51,10 @@
         "lat": 53.35,
         "lon": -6.26
       },
-      "allowed_commands": ["get_server_stats"],
+      "allowed_commands": [
+        "get_server_stats",
+        "multi_cmd_demo"
+      ],
       "servers": [
         {
           "name": "WIN-APP-02",
@@ -48,7 +63,10 @@
           "user": "Administrator",
           "password": "your-password-here",
           "platform": "windows",
-          "allowed_commands": ["get_server_stats"]
+          "allowed_commands": [
+            "get_server_stats",
+            "multi_cmd_demo"
+          ]
         }
       ]
     }

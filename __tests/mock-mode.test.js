@@ -314,7 +314,10 @@ describe('API-level (test fixture topology)', () => {
   test(
     'GET /sites?format=json streams all 5 mock servers',
     async () => {
-      const res = await fetch(`http://127.0.0.1:${testPort}/sites?format=json`);
+      // Scoped to get_server_stats: the fixture servers' allowed_commands
+      // don't include multi_cmd_demo, and commandName=all would add
+      // per-server "not authorized" error chunks for it.
+      const res = await fetch(`http://127.0.0.1:${testPort}/sites?format=json&commandName=get_server_stats`);
       expect(res.status).toBe(200);
       const raw = await res.text();
       const results = serverMod.parseNDJSONWire(raw);

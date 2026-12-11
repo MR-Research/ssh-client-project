@@ -530,10 +530,11 @@ describe('Platform command resolution (lib/scripts.js)', () => {
     expect(scripts.resolveCommandForServer(fallbackEntry, { platform: 'linux' })).toBe('rawcmd');
   });
 
-  test('listCommandNames returns ["get_server_stats"]', () => {
+  test('listCommandNames returns every registered command', () => {
     const commandList = scripts.buildCommandList(commandsConfig);
     const names = scripts.listCommandNames(commandList);
-    expect(names).toEqual(['get_server_stats']);
+    expect(names).toEqual(expect.arrayContaining(['get_server_stats', 'multi_cmd_demo']));
+    expect(names.length).toBe(commandsConfig.commands.length);
   });
 
   describe('validateCommandName', () => {

@@ -1,15 +1,28 @@
 {
-  "commands": ["get_server_stats"],
+  "commands": ["get_server_stats", "multi_cmd_demo"],
   "command_settings": {
     "get_server_stats": {
       "chart_type": "barplot",
       "fields": {
-        "CPU Usage (%)": "string",
+        "CPU Usage (%)": "percentage",
         "RAM Total (GB)": "number",
         "RAM Used (GB)": "number",
         "RAM Free (GB)": "number",
-        "RAM Usage (%)": "string",
-        "System Uptime": "string"
+        "RAM Usage (%)": "percentage",
+        "System Uptime": "duration"
+      }
+    },
+    "multi_cmd_demo": {
+      "chart_type": "pie",
+      "fields": {
+        "Disk Used (GB)": "number",
+        "Disk Free (GB)": "number",
+        "Disk Usage (%)": "percentage",
+        "Health": { "type": "categorical", "enum": ["healthy", "degraded", "critical"] },
+        "Backup Enabled": "binary",
+        "Last Check": "datetime",
+        "Report Date": "date",
+        "Check Time": "time"
       }
     }
   },

@@ -3,18 +3,22 @@
 // labeled explicitly), command select (client-validated via validateCommandName),
 // summarize toggle (default on), Start/Stop (AbortController), "n results
 // received" progress. Streams via streamNdjson over runUrl().
-// Below: KPI strip (summarizeRows), filter chips (command/site/server +
-// search-by-id, all client-side), Live Results table (Summarized/Raw tabs)
-// side-by-side with the dark Activity Log console, then the Run Detail row
-// (ALWAYS visible: disabled/idle empty state before the first run, then
-// ChartHost barplot/scatter/pie per chart_type + command selector + table).
+// Below: filter chips (command/site/server + search-by-id, all client-side),
+// Live Results table (Summarized/Raw tabs, GenericResultsTable,
+// "Results by command" pinned-command select) in a col-8/col-4 row with the
+// KPI trio (4+4+4 inside the col-4), Activity Log full-width below — the trio
+// (Total/Succeeded/Failed)
+// Activity Log console — the compact KPI trio (Total/Succeeded/Failed)
+// sits on top of the log column. Then the Run Detail row: a CONSTANT 460px
+// box (no page reflow when a run populates it) — ChartHost schema-type
+// plots (bar/scatter/donut per field type) over a fixed-height table frame.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { discover, runUrl, validateCommandName } from '../lib/api';
 import { streamNdjson } from '../lib/ndjson-stream';
-import { flattenSnapshot, flattenEnvelopes, summarizeRows, formatUptime } from '../lib/metrics';
+import { flattenSnapshot, flattenEnvelopes, summarizeRows } from '../lib/metrics';
 import { coerceResult, fieldsFor } from '../lib/schema';
 import ChartHost from './ChartHost.jsx';
-import ServerTable from './ServerTable.jsx';
+import GenericResultsTable from './GenericResultsTable';
 
 const toTime = t => new Date(t).toLocaleTimeString('en-GB', { hour12: false });
 
@@ -35,6 +39,7 @@ export default function RunConsole() {
   const [log, setLog] = useState([]);
   const [filters, setFilters] = useState({ commands: [], sites: [], servers: [], search: '' });
   const [detailCmd, setDetailCmd] = useState(''); // Run Detail row: command to visualize
+  const [resultsCmd, setResultsCmd] = useState(''); // Results table: '' = ALL, else pinned command
   const abortRef = useRef(null);
   const logRef = useRef(null);
 
@@ -101,6 +106,7 @@ export default function RunConsole() {
     setStreamMode(mode);
     setView('summarized');
     setDetailCmd('');
+    setResultsCmd('');
     setRunning(true);
     const ctrl = new AbortController();
     abortRef.current = ctrl;
@@ -201,10 +207,15 @@ export default function RunConsole() {
   const toggleFilter = (key, val) =>
     setFilters(f => ({ ...f, [key]: f[key].includes(val) ? f[key].filter(x => x !== val) : [...f[key], val] }));
 
-  const chartCmd = command !== 'all' ? command : (uCommands[0] || discovery?.availableCommands?.[0] || '');
+  // Pinned command for the charts — the explicit "Results by command" select
+  // takes precedence, then the Run Detail selector, then a single/derived one.
+  const pinnedCmd = resultsCmd || detailCmd || (command !== 'all' ? command : (uCommands[0] || discovery?.availableCommands?.[0] || ''));
   // Run Detail row (always rendered): disabled/idle until a run delivers data;
   // Stop keeps the last results, so chips stay enabled once data has arrived.
   const detailDisabled = displayRows.length === 0;
+  // The results-area pin drives the detail row's command (same state, one
+  // source of truth for table mode + charts).
+  useEffect(() => { setDetailCmd(resultsCmd); }, [resultsCmd]);
   const detailRows = detailCmd ? filtered.filter(r => r.command === detailCmd) : filtered;
   const detailBadge = runError
     ? ['ERROR', 'badge-fail']
@@ -256,12 +267,12 @@ export default function RunConsole() {
           </span>
         </div>
         <div className="px-3 pb-3">
-          <div className="row g-2 align-items-end">
-            <div className="col-12 col-md">
+          <div className="row g-2 gy-3 align-items-end">
+            <div className="col-12 col-md-4">
               <label className="form-label small mb-1" htmlFor="rc-scope">Scope</label>
               <select
                 id="rc-scope"
-                className="form-select form-select-sm"
+                className="form-select form-select-sm w-100"
                 value={scopeSel}
                 disabled={running || !discovery}
                 onChange={e => setScopeSel(e.target.value)}
@@ -269,11 +280,11 @@ export default function RunConsole() {
                 {scopeOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
             </div>
-            <div className="col-12 col-md">
+            <div className="col-12 col-md-4">
               <label className="form-label small mb-1" htmlFor="rc-cmd">Command</label>
               <select
                 id="rc-cmd"
-                className="form-select form-select-sm"
+                className="form-select form-select-sm w-100"
                 value={command}
                 disabled={running || !discovery}
                 onChange={onCommandChange}
@@ -282,7 +293,10 @@ export default function RunConsole() {
                 {(discovery?.availableCommands || []).map(c => <option key={c} value={c}>{c}</option>)}
               </select>
             </div>
-            <div className="col-auto">
+            <div className="col-12 col-md-3">
+              <label className="form-label small mb-1" htmlFor="rc-summarize" title="On: one snapshot per stream line · Off: one raw envelope per server">
+                Summarize
+              </label>
               <div className="form-check form-switch ps-0">
                 <input
                   className="form-check-input"
@@ -293,12 +307,11 @@ export default function RunConsole() {
                   disabled={running || !discovery}
                   onChange={e => setSummarize(e.target.checked)}
                 />
-                <label className="form-check-label small" htmlFor="rc-summarize">
-                  Summarize {summarize ? '(snapshot per line)' : '(raw envelope per server)'}
-                </label>
+                <label className="form-check-label visually-hidden" htmlFor="rc-summarize">Summarize</label>
+                <span className="d-block small text-secondary">{summarize ? 'snapshot per line' : 'raw envelope per server'}</span>
               </div>
             </div>
-            <div className="col-auto">
+            <div className="col-12 col-md-3 text-md-end">
               {running ? (
                 <button type="button" className="btn btn-outline-danger btn-sm" onClick={() => abortRef.current?.abort()}>
                   ■ Stop
@@ -318,30 +331,10 @@ export default function RunConsole() {
         </div>
       </div>
 
-      {/* KPI strip (STYLE.md §2) */}
-      {displayRows.length > 0 && (
-        <div className="row g-2">
-          {[
-            ['Total', sum.total],
-            ['Succeeded', sum.succeeded, 'text-success'],
-            ['Failed', sum.failed, 'text-danger'],
-            ['Avg CPU', sum.avgCpu != null ? `${sum.avgCpu.toFixed(1)}%` : '—'],
-            ['Avg RAM', sum.avgRamPct != null ? `${sum.avgRamPct.toFixed(1)}%` : '—'],
-            ['Avg Uptime', formatUptime(sum.avgUptimeMin)]
-          ].map(([label, value, cls]) => (
-            <div className="col-6 col-md-4 col-xl" key={label}>
-              <div className={`dash-card px-3 py-2 ${cls || ''}`}>
-                <div className="kpi-label">{label}</div>
-                <div className="kpi-value-sm">{value}</div>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Live Results (left) + Activity Log (right), side-by-side (wireframe 02) */}
+      {/* Live Results (col-8) grouped with the KPI trio (col-4, split 4+4+4);
+          Activity Log spans full width below. */}
       <div className="row g-3">
-        <div className="col-lg-7">
+        <div className="col-12 col-lg-8">
           <div className="dash-card h-100">
             <div className="dash-card-head">
               <span className="dash-card-title">{running ? 'Live Results' : 'Results'}</span>
@@ -356,6 +349,21 @@ export default function RunConsole() {
                   onClick={() => setView('raw')} aria-pressed={view === 'raw'}>
                   Raw
                 </button>
+              </div>
+              <div className="d-flex align-items-center gap-1">
+                <label className="small mb-0" htmlFor="rc-results-cmd" style={{ color: '#6c757d' }}>Results by command</label>
+                <select
+                  id="rc-results-cmd"
+                  className="form-select form-select-sm"
+                  style={{ width: 'auto' }}
+                  value={resultsCmd}
+                  disabled={running}
+                  onChange={e => setResultsCmd(e.target.value)}
+                  aria-label="Filter the results table by a single command (its schema columns)"
+                >
+                  <option value="">All commands</option>
+                  {uniq([...uCommands, ...(discovery?.availableCommands || [])].filter(c => c)).map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
               </div>
               <span className="dash-card-meta">
                 {filtered.length} of {displayRows.length} row(s){streamMode === 'summarize' ? ' · view-replace snapshots' : ''}
@@ -424,13 +432,34 @@ export default function RunConsole() {
                   <div className="p-3 text-secondary small">No raw envelopes yet — enable Raw view on a non-summarized run.</div>
                 )
               ) : (
-                <ServerTable rows={filtered} />
+                <div style={{ maxHeight: 420, overflowY: 'auto' }}>
+                  <GenericResultsTable rows={filtered} commandCharts={commandCharts} pinnedCommand={resultsCmd || null} />
+                </div>
               )}
             </div>
           </div>
         </div>
-        <div className="col-lg-5">
-          <div className="dash-card h-100 d-flex flex-column">
+        <div className="col-12 col-lg-4">
+          {/* KPI trio (counts only — schema-agnostic): the col-4 split 4+4+4 */}
+          <div className="row g-2">
+            {[
+              ['Total', sum.total, ''],
+              ['Succeeded', sum.succeeded, 'text-success'],
+              ['Failed', sum.failed, 'text-danger']
+            ].map(([label, value, cls]) => (
+              <div key={label} className="col-4">
+                <div className={`dash-card px-2 py-2 h-100 ${cls}`}>
+                  <div className="d-flex justify-content-between align-items-center">
+                    <div className="kpi-label">{label}</div>
+                    <div className={`kpi-value-sm ${cls}`}>{value}</div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="col-12">
+          <div className="dash-card flex-grow-1 d-flex flex-column" style={{ minHeight: 0 }}>
             <div className="dash-card-head">
               <span className="dash-card-title" style={{ color: '#dee2e6' }}>Activity Log</span>
               <span className="dash-card-meta">{log.length} event(s)</span>
@@ -438,7 +467,7 @@ export default function RunConsole() {
             <div
               ref={logRef}
               className="console-card flex-grow-1 p-2 mt-0"
-              style={{ minHeight: 220, maxHeight: 420, overflowY: 'auto' }}
+              style={{ minHeight: 160, maxHeight: 420, overflowY: 'auto' }}
               role="log"
               aria-live="polite"
               aria-label="Run activity log"
@@ -457,46 +486,45 @@ export default function RunConsole() {
 
       {/* Run Detail row (STYLE.md §7) — ALWAYS rendered as a fixed-height row.
           Before/without a run: fully drawn but disabled — idle status badge,
-          run id placeholder, muted command select + §6 plot-type chips + field
-          selector (via ChartHost disabled), empty-state chart + table areas.
+          run id placeholder, ChartHost schema-type plot (chips + field
+          selector), empty-state chart + table areas — all inside CONSTANT
+          sub-frames so populating the row never reflows the page.
           When a run starts/completes: populated from the console's tracked
-          rows; new runs replace contents, Stop keeps the last results. */}
-      <div className="dash-card d-flex flex-column" style={{ minHeight: 360 }}>
+          rows; new runs replace contents, Stop keeps the last results.
+          The command is pinned via the Results-area "Results by command"
+          select (pinnedCmd = resultsCmd || detailCmd || derived). */}
+      <div className="dash-card d-flex flex-column" style={{ height: 460, minHeight: 460, overflow: 'hidden' }}>
         <div className="dash-card-head">
           <span className="dash-card-title">Run Detail</span>
           <span className={`badge rounded-pill ${detailBadge[1]}`}>{detailBadge[0]}</span>
           <span className="dash-card-meta">
             <span className="font-monospace">{detailDisabled ? '—' : 'live run'}</span>
-            {' · command: '}{chartCmd || '—'} · {displayRows.length} result(s) — recorded by the backend, full history under Runs
+            {' · command: '}{pinnedCmd || '—'} · {displayRows.length} result(s) — recorded by the backend, full history under Runs
           </span>
         </div>
-        <div className="px-3 pb-3 flex-grow-1">
+        <div className="px-3 pb-3 flex-grow-1 d-flex flex-column" style={{ minHeight: 0 }}>
           {runError && (
             <div className="alert alert-danger py-2 small" role="alert">Run error: {runError}</div>
           )}
-          {/* Command selector — disabled (muted) while idle / single-command results */}
-          <div className="d-flex flex-wrap align-items-center gap-2 mb-1">
-            <label className="small" htmlFor="rd-command" style={{ color: '#6c757d' }}>command</label>
-            <select
-              id="rd-command"
-              className="form-select form-select-sm"
-              style={{ width: 'auto', opacity: detailDisabled ? 0.55 : 1 }}
-              value={detailCmd}
-              disabled={detailDisabled || uCommands.length < 2}
-              onChange={e => setDetailCmd(e.target.value)}
-              aria-label="Command to visualize in the Run Detail chart"
-            >
-              <option value="">auto — {chartCmd || '—'}</option>
-              {uCommands.map(c => <option key={c} value={c}>{c}</option>)}
-            </select>
+          {/* Chart: ChartHost owns the §6 plot-type chips + field selector.
+              Fixed 230px frame (≈54px of controls/hint + 170px plot) →
+              the whole row stays a constant 460px regardless of data. */}
+          <div style={{ height: 230, overflow: 'hidden' }}>
+            <ChartHost
+              rows={detailRows}
+              commandName={pinnedCmd}
+              commandCharts={commandCharts}
+              height={170}
+              disabled={detailDisabled}
+              discoveryError={discoveryError}
+            />
           </div>
-          {/* Chart: ChartHost owns the §6 plot-type chips + field selector */}
-          <ChartHost rows={detailRows} commandName={chartCmd} commandCharts={commandCharts} height={240} disabled={detailDisabled} />
-          {/* Table area: empty-state row when idle, ServerTable otherwise */}
-          <div className="border-top mt-2" style={{ borderColor: '#dee2e6' }}>
+          {/* Table area: fixed ~150px scroll frame (empty-state row when idle;
+              shrinks when the run-error alert is occupying the row). */}
+          <div className="border-top mt-2 flex-grow-1" style={{ borderColor: '#dee2e6', minHeight: 0, maxHeight: runError ? 110 : 150, overflowY: 'auto' }}>
             {detailDisabled
               ? <div className="p-3 text-secondary small" style={{ opacity: 0.7 }}>No results table yet — start a run to populate it.</div>
-              : <ServerTable rows={detailRows} />}
+              : <GenericResultsTable rows={detailRows} commandCharts={commandCharts} pinnedCommand={detailCmd || null} showUpdated={false} emptyText="No results match the current command — pick another above." />}
           </div>
         </div>
       </div>
