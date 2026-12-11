@@ -1,0 +1,42 @@
+{
+  "_comment": "Template for commands.json (copy to commands.json and adjust). Per-command settings live under command_settings[name]: chart_type is one of \"barplot\" | \"scatter\" | \"pie\" (empty = barplot); fields maps each returned property to a data type: string | number | boolean | percentage | duration | datetime | date | time | categorical | binary. A field may instead be { \"type\": \"categorical\", \"enum\": [allowed, values] }; an optional top-level enums map ({ name: [values] }) declares the same. Unknown/empty types pass values through unchanged. \"npm run validate\" keeps explicit types when it syncs fields from captured mocks.",
+  "commands": [
+    "get_server_stats",
+    "multi_cmd_demo"
+  ],
+  "command_settings": {
+    "get_server_stats": {
+      "chart_type": "barplot",
+      "fields": {
+        "CPU Usage (%)": "percentage",
+        "RAM Total (GB)": "number",
+        "RAM Used (GB)": "number",
+        "RAM Free (GB)": "number",
+        "RAM Usage (%)": "percentage",
+        "System Uptime": "duration"
+      }
+    },
+    "multi_cmd_demo": {
+      "chart_type": "pie",
+      "fields": {
+        "Disk Used (GB)": "number",
+        "Disk Free (GB)": "number",
+        "Disk Usage (%)": "percentage",
+        "Health": {
+          "type": "categorical",
+          "enum": [
+            "healthy",
+            "degraded",
+            "critical"
+          ]
+        },
+        "Backup Enabled": "binary",
+        "Last Check": "datetime",
+        "Report Date": "date",
+        "Check Time": "time"
+      }
+    }
+  },
+  "require_converttojson": true,
+  "powershell_wrapper": true
+}

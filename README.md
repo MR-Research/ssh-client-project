@@ -179,7 +179,8 @@ In this example, only `get_server_stats` can run on SVR1 (even though the global
 
 ### commands.json
 
-Command configuration with **global** and **per-command** options:
+Command configuration with **global** and **per-command** options (see
+`commands.json.example` for a documented template):
 
 ```json
 {
