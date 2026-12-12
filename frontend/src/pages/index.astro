@@ -1,19 +1,21 @@
 ---
-// Main dashboard (wireframes 01 + 02 combined): KPI hero row → Recent Runs +
-// Quick Actions → World Map + Servers by Site/OS → Run Console (live run:
-// KPI strip, filter chips, results table + activity log) → Run Detail row
-// (always visible, §7 idiom). All data is fetched client-side from the same-
-// origin /api proxy; static prerender shows loading/empty states.
+// Main dashboard: KPI hero row → Recent Runs + Quick Actions | Servers by OS
+// (50/50) → World Map + Servers by Site → Run Detail card (live-following,
+// promoted to the stored manifest) → floating bottom-bar Run Console (fixed
+// strip with status + Total ✓/✗ counters; collapsible drawer with results,
+// selector filters and activity log). All data is fetched client-side from the
+// same-origin /api proxy; static prerender shows loading/empty states.
 import Base from '../layouts/Base.astro';
 import KpiHero from '../components/KpiHero.jsx';
 import WorldMap from '../components/WorldMap.jsx';
-import FleetPanels from '../components/FleetPanels.jsx';
+import SiteList from '../components/SiteList.jsx';
 import RunConsole from '../components/RunConsole.jsx';
+import RunDetail from '../components/RunDetail.jsx';
 import RecentRuns from '../components/RecentRuns.jsx';
 import siteCoords from '../data/site-coords.json';
 ---
 
-<Base title="SSH Ops Dashboard — Main" breadcrumb="Dashboard" active="dashboard">
+<Base title="SSH Ops Dashboard — Main" breadcrumb="Dashboard" active="dashboard" bottomBar>
   <KpiHero client:load />
 
   <section class="mt-4" aria-label="Recent runs and quick actions">
@@ -34,12 +36,27 @@ import siteCoords from '../data/site-coords.json';
         </div>
       </div>
       <div class="col-lg-5" id="servers">
-        <FleetPanels client:load />
+        <SiteList client:load />
       </div>
     </div>
   </section>
 
-  <section id="commands" class="mt-4">
-    <RunConsole client:load />
+  <!-- Round 3 (item 5): the old inline Run Detail row is gone — the unified
+       RunDetail widget now lives here in the main flow (its own island where
+       the console section used to sit). Chosen over mounting it inside the
+       expanded drawer because the drawer is collapsed by default: in the
+       main flow the card stays visible when idle (most recent stored run)
+       and while a live run streams (follows the console via the
+       'dashboard:live-run' event — in-page state only, no hash routing).
+       /runs keeps the same widget for its hash-routed stored view. -->
+  <section id="run-detail" class="mt-4" aria-label="Run detail">
+    <RunDetail client:load dashboard fallback={siteCoords} />
   </section>
+
+  <!-- Round 3 (item 3): the Run Console moved out of the main flow into
+       Base's fixed bottom-bar shell (strip + expandable drawer); the shell
+       block lives in Base.astro. -->
+  <div slot="bottombar">
+    <RunConsole client:load />
+  </div>
 </Base>

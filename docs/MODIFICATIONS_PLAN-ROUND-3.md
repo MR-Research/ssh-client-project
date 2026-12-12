@@ -3,7 +3,20 @@
 > Scope: 7 user-requested modifications. Executed as **two waves of parallel
 > sub-agents** (strict file ownership, frozen cross-agent contracts), followed
 > by parent integration & Playwright/jest verification.
-> Status: PLANNED — awaiting go-ahead.
+> Status: **COMPLETE** — all 7 items implemented (Wave 1: A backend/schema,
+> C layout; Wave 2: B charts/duration, D console/filters/detail; parent
+> integration incl. C3 backend flip + parity rejoin). Verified: **195/195
+> jest**, frontend build clean, Playwright acceptance **21/21 ×3 consecutive**
+> (zero console errors), duration coercion hardened in both mirrors
+> (fractions/sign/seconds-token/unknown-unit passthrough, parity-pinned).
+> Independent review: 1 HIGH (Avg Uptime KPI minutes-scale — fixed via
+> `avgUptimeSec`/`formatDurationSeconds`), 1 MEDIUM (pie renderer ignored the
+> selected field — now field-driven: numeric → per-server shares, categorical
+> → enum-category donut, honest OK/Failed fallback), date-tick formatter
+> (YY-MM-DD; degenerate identical-x mocks show no ticks — Apex behaviour),
+> stale comments + example-file drift fixed. Review INFO notes (duplicate
+> server-name keying, redundant pre-discovery dispatch, 50/50 being within
+> the col-lg-5 per request) accepted as-is.
 
 ---
 

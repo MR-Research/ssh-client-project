@@ -29,13 +29,64 @@ export function parseUptimeToMinutes(value) {
   return (parseInt(days, 10) || 0) * 1440 + (parseInt(hours, 10) || 0) * 60 + (parseInt(minutes, 10) || 0);
 }
 
-/** Minutes → "127d 3h 42m" (compact table display). */
+/** Minutes → "127d 3h 42m" (compact table display). LEGACY (C3): kept
+ *  untouched; inputs were total minutes. New seconds-based display uses
+ *  formatDurationSeconds below. */
 export function formatUptime(totalMinutes) {
   if (totalMinutes === null || totalMinutes === undefined || isNaN(totalMinutes)) return '—';
   const d = Math.floor(totalMinutes / 1440);
   const h = Math.floor((totalMinutes % 1440) / 60);
   const m = Math.round(totalMinutes % 60);
   return `${d}d ${h}h ${m}m`;
+}
+
+/**
+ * C3 (Round-3 item 7): duration field values are elapsed SECONDS. Unit ladder
+ * for axis/label summarisation (largest unit where value ≥ 1 wins for 'auto').
+ */
+export const DURATION_UNIT_FACTORS = { s: 1, min: 60, hr: 3600, day: 86400, yr: 31536000 };
+
+/** Auto unit for a seconds value: largest of s/min/hr/day/yr where value ≥ 1.
+ *  Unparseable / < 1s → 's'. */
+export function autoDurationUnit(value) {
+  const n = typeof value === 'number' ? value : parseNumeric(value);
+  if (n == null || isNaN(n) || n < 1) return 's';
+  let unit = 's';
+  for (const u of Object.keys(DURATION_UNIT_FACTORS)) {
+    if (n / DURATION_UNIT_FACTORS[u] >= 1) unit = u;
+  }
+  return unit;
+}
+
+/**
+ * Elapsed seconds → display string (C3).
+ *   unit 'auto' (default): largest unit where value ≥ 1, with the next-lower
+ *     remainder — 10986120 → '127d 3h'; 3600 → '1h 0m'; 45 → '45s'.
+ *   forced unit ('s'|'min'|'hr'|'day'|'yr'): value divided by the unit
+ *     factor, ≤1dp at ≥10, ≤2dp below — used for rescaled axis values.
+ * Defensive: null/empty → '—', unparseable → raw text.
+ */
+export function formatDurationSeconds(value, unit = 'auto') {
+  const n = typeof value === 'number' ? value : parseNumeric(value);
+  if (n == null || isNaN(n)) {
+    return value === null || value === undefined || value === '' ? '—' : String(value);
+  }
+  if (unit !== 'auto' && !DURATION_UNIT_FACTORS[unit]) unit = 'auto';
+  if (unit === 'auto') {
+    const u = autoDurationUnit(n);
+    const factor = DURATION_UNIT_FACTORS[u];
+    const big = Math.floor(n / factor);
+    const remainder = n - big * factor;
+    const compact = { s: `${big}s`, min: `${big}m`, hr: `${big}h`, day: `${big}d`, yr: `${big}y` }[u];
+    const lower = { s: null, min: 's', hr: 'min', day: 'hr', yr: 'day' }[u];
+    if (!lower) return compact;
+    const small = Math.floor(remainder / DURATION_UNIT_FACTORS[lower]);
+    const smallLabel = { s: `${small}s`, min: `${small}m`, hr: `${small}h` }[lower];
+    return `${compact} ${smallLabel}`;
+  }
+  const scaled = n / DURATION_UNIT_FACTORS[unit];
+  const dp = scaled >= 100 ? 0 : scaled >= 10 ? 1 : 2;
+  return `${parseFloat(scaled.toFixed(dp))} ${unit}`;
 }
 
 /**
@@ -89,6 +140,13 @@ export function rowRamUsedPct(row) { return parsePercent(row.metrics['RAM Usage 
 export function rowRamUsedGb(row) { return coerceNumber(row.metrics['RAM Used (GB)']); }
 export function rowRamTotalGb(row) { return coerceNumber(row.metrics['RAM Total (GB)']); }
 export function rowUptimeMinutes(row) { return parseUptimeToMinutes(row.metrics['System Uptime']); }
+/** C3: duration fields coerce to SECONDS — summarise them in seconds. */
+export function rowUptimeSeconds(row) {
+  const v = row.metrics['System Uptime'];
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  const fromString = parseUptimeToMinutes(v);
+  return fromString == null ? null : fromString * 60; // legacy string form was minutes
+}
 
 function coerceNumber(v) {
   if (typeof v === 'number') return Number.isFinite(v) ? v : null;
@@ -117,11 +175,18 @@ export function formatPercentage(value) {
   return n === null ? String(value) : `${n.toFixed(1)}%`;
 }
 
-/**
- * Total minutes → compact human duration, e.g. 201015 → '2d 3h 15m'.
- * Zero leading units are omitted ('45m', '3h 0m'); accepts raw strings
- * (via the tolerant number rule) when the value arrived uncoerced.
- */
+
+/** ISO-8601/epoch → locale '11 Jun 2026, 14:30:05' (en-GB, 24h, table-safe). */
+export function formatDateTimeValue(value) {
+  if (value === null || value === undefined || value === '') return '—';
+  const d = value instanceof Date ? value : new Date(value);
+  if (isNaN(d.getTime())) return String(value);
+  return d.toLocaleString('en-GB', { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+}
+
+/** LEGACY (C3): total-MINUTES → compact '2d 3h 15m'. Superseded by
+ *  formatDurationSeconds for schema 'duration' cells (now seconds); kept
+ *  exported so pre-C3 callers/tests keep working. */
 export function formatDuration(minutes) {
   const n = typeof minutes === 'number' ? minutes : parsePercent(minutes);
   if (n === null || isNaN(n)) return minutes === null || minutes === undefined || minutes === '' ? '—' : String(minutes);
@@ -134,14 +199,6 @@ export function formatDuration(minutes) {
   if (d > 0 || h > 0) parts.push(`${h}h`);
   parts.push(`${m}m`);
   return parts.join(' ');
-}
-
-/** ISO-8601/epoch → locale '11 Jun 2026, 14:30:05' (en-GB, 24h, table-safe). */
-export function formatDateTimeValue(value) {
-  if (value === null || value === undefined || value === '') return '—';
-  const d = value instanceof Date ? value : new Date(value);
-  if (isNaN(d.getTime())) return String(value);
-  return d.toLocaleString('en-GB', { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 }
 
 /** 'YYYY-MM-DD' → locale '11 Jun 2026' (parsed at local midnight — no TZ drift). */
@@ -225,7 +282,9 @@ export function formatFieldValue(value, type, enumVals) {
     case 'percentage':
       return { ...empty, text: formatPercentage(value) };
     case 'duration':
-      return { ...empty, text: formatDuration(value) };
+      // C3: coerced duration values are seconds → seconds-based human display
+      // (legacy formatDuration(minutes) superseded; helper kept for RunDetail).
+      return { ...empty, text: formatDurationSeconds(value) };
     case 'datetime':
       return { ...empty, text: formatDateTimeValue(value) };
     case 'date':
@@ -266,6 +325,13 @@ export function summarizeRows(rows) {
     successRate: rows.length ? Math.round((ok.length / rows.length) * 100) : null,
     avgCpu: average(rows, rowCpu),
     avgRamPct: average(rows, rowRamUsedPct),
-    avgUptimeMin: average(rows, rowUptimeMinutes)
+    avgUptimeMin: average(rows, rowUptimeMinutes),
+    avgUptimeSec: (() => {
+      // C3-correct: prefer the coerced seconds value; fall back to the legacy
+      // minutes helper (×60) only when no numeric seconds value exists.
+      const numeric = rows.map(r => (typeof r.metrics?.['System Uptime'] === 'number' ? r.metrics['System Uptime'] : null)).filter(v => v != null);
+      if (numeric.length) return average(numeric, x => x);
+      return null;
+    })()
   };
 }

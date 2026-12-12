@@ -11,8 +11,6 @@ const MATRIX = [
   // [type, value]
   ['percentage', '44.27 %'], ['percentage', '1,234.5'], ['percentage', 44.27],
   ['percentage', 'n/a'], ['percentage', null],
-  ['duration', '127 Days, 3 Hours, 42 Minutes'], ['duration', '2d 3h'],
-  ['duration', 90], ['duration', '5 Days'], ['duration', 'garbage'],
   ['datetime', '2026-06-11T14:30:05Z'], ['datetime', '2026-06-11 14:30:05'],
   ['datetime', 1781181005000], ['datetime', 1781181005],
   ['datetime', '11 Jun 2026 14:30'], ['datetime', 'not a date'],
@@ -27,15 +25,72 @@ const MATRIX = [
   ['', 'passthrough'], ['weirdtype', 'passthrough']
 ];
 
+// C3 (Round-3 item 7): duration coercion returns SECONDS on BOTH modules
+// (backend lib/schema.js flipped after the frontend mirror) — duration cells
+// are strict parity fixtures like the rest of the matrix.
+const DURATION_MATRIX = [
+  ['duration', '127 Days, 3 Hours, 42 Minutes'], // → 10986120 s (was 183102 min)
+  ['duration', '2d 3h'],                          // → 183600 s (was 3060 min)
+  ['duration', 90],                               // bare number = seconds now
+  ['duration', '5 Days'],                         // → 432000 s (was 7200 min)
+  ['duration', '3600s'],                          // → 3600 s
+  ['duration', '3600'],                           // → 3600 s
+  ['duration', '3.5h'],                           // → 12600 s (fractions)
+  ['duration', '1.5d'],                           // → 129600 s (fractions)
+  ['duration', '-3d'],                            // → -259200 s (sign honoured)
+  ['duration', '63.5'],                           // → 63.5 s (decimal bare)
+  ['duration', '1y'],                             // passthrough (unknown unit)
+  ['duration', 'garbage']                         // passthrough
+];
+
+const DURATION_RESULT_CASES = [
+  {
+    fields: { 'U': 'duration' },
+    obj: { U: '1h', Z: 1 }
+  }
+];
+
 const RESULT_CASES = [
   {
-    fields: { 'A': 'percentage', 'B': 'duration', 'C': { type: 'categorical', enum: ['x', 'y'] } },
-    obj: { A: '57.2 %', B: '1h 30m', C: ' x ', D: 'untouched' }
+    fields: { 'A': 'percentage', 'B': 'string', 'C': { type: 'categorical', enum: ['x', 'y'] } },
+    obj: { A: '57.2 %', B: 'x', C: ' x ', D: 'untouched' }
   },
   {
     fields: { 'T': 'binary', 'D2': 'datetime' },
     obj: { T: 'enabled', D2: '2026-06-11 09:00:00' }
   }
+];
+
+// C2 (Round-3 item 6): per-field chart resolution — chartTypeFor and the
+// fieldsDetailed computation must match between backend and frontend.
+// (Raw per-command settings shape; both sides resolve from fields +
+// command-level chart_type + enums identically.)
+const CHART_CONFIG = {
+  command_settings: {
+    cmd_legacy: {
+      chart_type: 'pie',
+      fields: { A: 'percentage', B: 'number' }
+    },
+    cmd_mixed: {
+      chart_type: 'barplot',
+      fields: {
+        A: { type: 'number', chart_type: 'scatter' },  // { type, chart_type }
+        B: 'number',                                   // string → command fallback
+        C: { chart_type: 'pie' },                      // { chart_type } alone
+        D: { type: 'categorical', enum: ['x'], chart_type: 'donut' }, // invalid → command fallback
+        E: { type: '', enum: ['y'] }                   // enums-map fallback below
+      },
+      enums: { E: ['p', 'q'] }
+    },
+    cmd_bare: { fields: { G: 'string' } }
+  }
+};
+const CHART_COMMANDS = ['cmd_legacy', 'cmd_mixed', 'cmd_bare'];
+const CHART_CALLS = [
+  ['cmd_legacy', 'A'], ['cmd_legacy', 'B'], ['cmd_legacy', 'nope'],
+  ['cmd_mixed', 'A'], ['cmd_mixed', 'B'], ['cmd_mixed', 'C'],
+  ['cmd_mixed', 'D'], ['cmd_mixed', 'E'],
+  ['cmd_bare', 'G'], ['cmd_missing', 'z'], ['not_a_command', 'f']
 ];
 
 describe('lib/schema.js — extended type system', () => {
@@ -65,17 +120,17 @@ describe('lib/schema.js — extended type system', () => {
     expect(backend.fieldEnum(s.fields, 'Legacy', s.enums)).toEqual(['x', 'y']);
   });
 
-  test('percentage strips units; duration → minutes; object-form coerce', () => {
+  test('percentage strips units; duration → seconds; object-form coerce', () => {
     expect(backend.coerceValue('44.27 %', 'percentage')).toBe(44.27);
-    expect(backend.coerceValue('127 Days, 3 Hours, 42 Minutes', 'duration')).toBe(183102);
-    expect(backend.coerceValue('2d 3h', 'duration')).toBe(3060);
+    expect(backend.coerceValue('127 Days, 3 Hours, 42 Minutes', 'duration')).toBe(10986120);
+    expect(backend.coerceValue('2d 3h', 'duration')).toBe(183600);
     expect(backend.coerceValue('2:30 PM', 'time')).toBe('14:30:00');
     expect(backend.coerceValue('enabled', 'binary')).toBe(true);
     expect(backend.coerceValue('disabled', 'binary')).toBe(false);
     expect(backend.coerceValue('0/1-ish', 'binary')).toBe('0/1-ish');
     expect(backend.coerceResult(
       { P: 'percentage', U: 'duration' }, { P: '57.2 %', U: '1h', Z: 1 }
-    )).toEqual({ P: 57.2, U: 60, Z: 1 });
+    )).toEqual({ P: 57.2, U: 3600, Z: 1 });
   });
 
   test('datetime/date/time normalize; unconvertible passthrough', () => {
@@ -92,19 +147,48 @@ describe('backend ↔ frontend schema parity', () => {
     import * as fe from './frontend/src/lib/schema.js';
     const matrix = JSON.parse(process.argv[1]);
     const results = JSON.parse(process.argv[2]);
+    const durationMatrix = JSON.parse(process.argv[3]);
+    const durationResults = JSON.parse(process.argv[4]);
+    const chartConfig = JSON.parse(process.argv[5]);
+    const chartCommands = JSON.parse(process.argv[6]);
+    const chartCalls = JSON.parse(process.argv[7]);
+    const chartMap = {};
+    for (const cmd of Object.keys(chartConfig.command_settings)) {
+      const cs = chartConfig.command_settings[cmd];
+      chartMap[cmd] = { chart_type: cs.chart_type || '', fields: cs.fields || {}, enums: cs.enums || {} };
+    }
     const out = {
       coerce: matrix.map(([t, v]) => String(fe.coerceValue(v, t))),
-      coerceResult: results.map(rc => JSON.stringify(fe.coerceResult(rc.fields, rc.obj)))
+      coerceResult: results.map(rc => JSON.stringify(fe.coerceResult(rc.fields, rc.obj))),
+      duration: durationMatrix.map(([, v]) => String(fe.coerceValue(v, 'duration'))),
+      durationResult: durationResults.map(rc => JSON.stringify(fe.coerceResult(rc.fields, rc.obj))),
+      ctLegacy: chartCommands.map(c => fe.chartTypeFor(chartMap, c)),
+      ctPerField: chartCalls.map(([, cmd, f]) => fe.chartTypeFor(chartMap, cmd, f)),
+      fieldsDetailed: chartCommands.map(c => JSON.stringify(fe.fieldsDetailedFor(chartMap, c))),
+      fieldsDetailedServed: chartCommands.map(c => {
+        const served = { [c]: { ...chartMap[c], fieldsDetailed: fe.fieldsDetailedFor(chartMap, c) } };
+        return JSON.stringify(fe.fieldsDetailedFor(served, c));
+      }),
+      fieldsDetailedEmpty: JSON.stringify(fe.fieldsDetailedFor({ cmd_missing: {} }, 'cmd_missing'))
     };
     process.stdout.write(JSON.stringify(out));
   `;
   const raw = execFileSync(process.execPath, ['--input-type=module', '-e', script,
-    JSON.stringify(MATRIX), JSON.stringify(RESULT_CASES)],
+    JSON.stringify(MATRIX), JSON.stringify(RESULT_CASES),
+    JSON.stringify(DURATION_MATRIX), JSON.stringify(DURATION_RESULT_CASES),
+    JSON.stringify(CHART_CONFIG), JSON.stringify(CHART_COMMANDS), JSON.stringify(CHART_CALLS)],
     { cwd: path.join(__dirname, '..'), encoding: 'utf8' });
   const fe = JSON.parse(raw);
 
   const beCoerce = MATRIX.map(([t, v]) => String(backend.coerceValue(v, t)));
   const beResults = RESULT_CASES.map(rc => JSON.stringify(backend.coerceResult(rc.fields, rc.obj)));
+  const beDuration = DURATION_MATRIX.map(([, v]) => String(backend.coerceValue(v, 'duration')));
+  const beDurationResults = DURATION_RESULT_CASES.map(rc => JSON.stringify(backend.coerceResult(rc.fields, rc.obj)));
+
+  const beChartMap = backend.buildSchemas(CHART_CONFIG, CHART_COMMANDS.concat(Object.keys(CHART_CONFIG.command_settings).filter(c => !CHART_COMMANDS.includes(c))));
+  const beCtLegacy = CHART_COMMANDS.map(c => backend.chartTypeFor(beChartMap, c));
+  const beCtPerField = CHART_CALLS.map(([, cmd, f]) => backend.chartTypeFor(beChartMap, cmd, f));
+  const beFieldsDetailed = CHART_COMMANDS.map(c => JSON.stringify(backend.getSchema(CHART_CONFIG, c).fieldsDetailed));
 
   test('coerceValue identical on both modules for the whole fixture matrix', () => {
     MATRIX.forEach(([t, v], i) => {
@@ -118,5 +202,55 @@ describe('backend ↔ frontend schema parity', () => {
     RESULT_CASES.forEach((rc, i) => {
       expect(JSON.parse(beResults[i])).toEqual(JSON.parse(fe.coerceResult[i]));
     });
+  });
+
+  test('C3: duration parity — SECONDS on both modules (pinned values)', () => {
+    // Frozen C3 contract: numeric passthrough; "3600s"/"3600" → 3600;
+    // "2d 3h" → 183600; "127 Days, 3 Hours, 42 Minutes" → 10986120.
+    const pinned = {
+      '127 Days, 3 Hours, 42 Minutes': '10986120',
+      '2d 3h': '183600',
+      '90': '90',
+      '5 Days': '432000',
+      '3600s': '3600',
+      '3600': '3600',
+      '3.5h': '12600',
+      '1.5d': '129600',
+      '-3d': '-259200',
+      '63.5': '63.5',
+      '1y': '1y',
+      'garbage': 'garbage'
+    };
+    DURATION_MATRIX.forEach(([, v], i) => {
+      expect({ vIn: String(v), fe: fe.duration[i], be: beDuration[i] })
+        .toMatchObject({ vIn: String(v), fe: pinned[String(v)], be: pinned[String(v)] });
+    });
+  });
+
+  test('C3: coerceResult duration is seconds on BOTH modules', () => {
+    DURATION_RESULT_CASES.forEach((rc, i) => {
+      expect(JSON.parse(fe.durationResult[i])).toEqual({ U: 3600, Z: 1 });
+      expect(JSON.parse(beDurationResults[i])).toEqual({ U: 3600, Z: 1 });
+    });
+  });
+
+  test('C2: chartTypeFor identical on both modules (2-arg legacy + 3-arg per-field)', () => {
+    expect(fe.ctLegacy).toEqual(beCtLegacy);
+    expect(fe.ctPerField).toEqual(beCtPerField);
+  });
+
+  test('C2: fieldsDetailed resolution identical on both modules (compute path)', () => {
+    CHART_COMMANDS.forEach((c, i) => {
+      expect(JSON.parse(fe.fieldsDetailed[i])).toEqual(JSON.parse(beFieldsDetailed[i]));
+    });
+  });
+
+  test('C2: fieldsDetailedFor prefers a served fieldsDetailed over recomputing', () => {
+    CHART_COMMANDS.forEach((c, i) => {
+      // served copy (with fieldsDetailed present) must be passed through unchanged
+      expect(JSON.parse(fe.fieldsDetailedServed[i])).toEqual(JSON.parse(fe.fieldsDetailed[i]));
+    });
+    // frontend-only accessor sanity (run in the ESM child): served-free shape → {}
+    expect(JSON.parse(fe.fieldsDetailedEmpty)).toEqual({});
   });
 });

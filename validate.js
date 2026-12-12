@@ -165,8 +165,11 @@ function inferFieldType(value) {
  *    an existing user-chosen value ('barplot'|'scatter'|'pie') is preserved
  *  - command_settings[name].fields maps every captured result property to its
  *    inferred data type; empty ('') or missing types are filled in, existing
- *    non-empty types are treated as user-set and preserved. Fields absent from
- *    the latest output are kept (other platform mocks may still produce them).
+ *    non-empty types are treated as user-set and preserved. For object-form
+ *    entries an explicit per-field chart_type (and enum) is always preserved —
+ *    only an empty/missing `type` inside such an entry gets filled. Fields
+ *    absent from the latest output are kept (other platform mocks may still
+ *    produce them).
  *
  * @param {string} name - command name
  * @param {object} jsonResponse - captured result object (mock json_response)
@@ -192,11 +195,17 @@ function updateCommandsConfig(name, jsonResponse, configPath) {
   if (cs.chart_type === undefined) cs.chart_type = '';
 
   // fields: merge inferred types; fill empty/missing; preserve explicit types
+  // (and, for object-form entries, an explicit per-field chart_type — the entry
+  // is only ever replaced when it is absent or '', so chart_type/enum on a
+  // surviving object entry are kept verbatim; a chart_type-only entry whose
+  // type is still empty gets its type filled in place instead).
   const fields = (cs.fields && typeof cs.fields === 'object') ? cs.fields : {};
   if (jsonResponse && typeof jsonResponse === 'object' && !Array.isArray(jsonResponse)) {
     for (const [fieldName, value] of Object.entries(jsonResponse)) {
       if (!Object.prototype.hasOwnProperty.call(fields, fieldName) || fields[fieldName] === '') {
         fields[fieldName] = inferFieldType(value);
+      } else if (fields[fieldName] && typeof fields[fieldName] === 'object' && !fields[fieldName].type) {
+        fields[fieldName].type = inferFieldType(value);
       }
     }
   }

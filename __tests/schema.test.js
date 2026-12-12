@@ -108,8 +108,8 @@ describe('coerceResult', () => {
     const mock = require('../mock_data/ps1/get_server_stats.json');
     const { fields: f } = schemaLib.getSchema(require('../commands.json'), 'get_server_stats');
     const out = schemaLib.coerceResult(f, mock);
-    expect(typeof out['System Uptime']).toBe('number'); // duration → minutes
-    expect(out['System Uptime']).toBe(60915);           // 42d 7h 15m
+    expect(typeof out['System Uptime']).toBe('number'); // duration → seconds
+    expect(out['System Uptime']).toBe(3654900);         // 42d 7h 15m
     expect(typeof out['RAM Total (GB)']).toBe('number');
     expect(out['CPU Usage (%)']).toBe(8.42);            // percentage strips the unit
     expect(out['RAM Usage (%)']).toBe(44.27);

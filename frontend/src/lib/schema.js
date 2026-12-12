@@ -1,13 +1,28 @@
 /**
  * src/lib/schema.js — frontend mirror of backend lib/schema.js (KEEP 1:1;
- * __tests/schema-parity.test.js enforces identical behavior on a fixture matrix).
+ * __tests/schema-parity.test.js enforces identical behavior on a fixture
+ * matrix, incl. chartTypeFor + fieldsDetailed parity since Round-3).
  *
  * Consumes the rendering contract from GET / → commandCharts:
- *   { [command]: { chart_type, fields, enums } }
+ *   { [command]: { chart_type, fields, enums, fieldsDetailed } }
  *
  * Supported types: string, number, boolean, percentage, duration, datetime,
  * date, time, categorical (optional enum whitelist), binary.
- * Field entries may be "<type>" or { "type": "<type>", "enum": [values] }.
+ * Field entries may be "<type>" | { "type": "<type>", "enum": [values] } |
+ * { "type", "enum", "chart_type" } | { "chart_type" } alone.
+ *
+ * C2 (Round-3 item 6): per-field chart resolution —
+ *   field.chart_type ?? command-level chart_type ?? 'barplot'
+ * chartTypeFor(cc, cmd, field) implements it; the 2-arg call keeps the
+ * legacy command-level behavior. fieldsDetailedFor() reads the served
+ * fieldsDetailed (computing it locally for pre-C2 backends).
+ *
+ * C3 (Round-3 item 7): duration values are elapsed SECONDS — on BOTH the
+ * backend (lib/schema.js) and this mirror. coerceValue() 'duration' returns
+ * seconds (bare numbers = seconds, "3600s" → 3600, "3.5h" → 12600,
+ * "2d 3h" → 183600, "127 Days, 3 Hours, 42 Minutes" → 10986120; unknown
+ * unit tokens like "1y" pass through). __tests/schema-parity.test.js pins
+ * strict backend↔frontend parity for all of it.
  */
 
 export const SUPPORTED_CHART_TYPES = ['barplot', 'scatter', 'pie'];
@@ -19,17 +34,32 @@ export const SUPPORTED_TYPES = [
   'categorical', 'binary'
 ];
 
-/** Normalize a fields-map entry to { type, enum? } (accepts string or object form). */
+/**
+ * Validate a per-field chart_type value (1:1 with backend):
+ *   supported → returned; '' / absent → undefined; unknown → warn + undefined.
+ */
+function normalizeFieldChartType(value) {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (SUPPORTED_CHART_TYPES.includes(value)) return value;
+  console.warn(`schema: unknown field chart_type '${value}' — falling back to command-level / 'barplot' default`);
+  return undefined;
+}
+
+/**
+ * Normalize a fields-map entry to { type, enum?, chart_type? } (1:1 with
+ * backend; accepts string form, { type, enum }, { type, enum, chart_type }
+ * and { chart_type } alone → type '' = unpinned passthrough).
+ */
 export function fieldSpec(entry) {
   if (entry && typeof entry === 'object') {
     const type = typeof entry.type === 'string' ? entry.type : '';
     const enumVals = Array.isArray(entry.enum) ? entry.enum : undefined;
-    return { type, enum: enumVals };
+    return { type, enum: enumVals, chart_type: normalizeFieldChartType(entry.chart_type) };
   }
-  return { type: typeof entry === 'string' ? entry : '', enum: undefined };
+  return { type: typeof entry === 'string' ? entry : '', enum: undefined, chart_type: undefined };
 }
 
-/** Extract the type string for a field (handles both declaration forms). */
+/** Extract the type string for a field (handles all declaration forms). */
 export function fieldType(fields, name) {
   return fieldSpec(fields ? fields[name] : undefined).type;
 }
@@ -42,10 +72,22 @@ export function fieldEnum(fields, name, enumsMap) {
   return undefined;
 }
 
-/** Effective chart type for a command ('' when unset/invalid → caller defaults to barplot). */
-export function chartTypeFor(commandCharts, commandName) {
+/**
+ * Resolve the effective chart type for a command, and optionally a field
+ * (1:1 with backend, frozen contract C2):
+ *   3-arg: field.chart_type ?? command-level chart_type ?? 'barplot'
+ *   2-arg (legacy): command-level chart_type exactly ('' when unset/invalid)
+ * @param {object} commandCharts - map of command name → schema object
+ * @param {string} commandName
+ * @param {string} [fieldName]
+ * @returns {string}
+ */
+export function chartTypeFor(commandCharts, commandName, fieldName) {
   const schema = (commandCharts && commandCharts[commandName]) || {};
-  return SUPPORTED_CHART_TYPES.includes(schema.chart_type) ? schema.chart_type : '';
+  const commandLevel = SUPPORTED_CHART_TYPES.includes(schema.chart_type) ? schema.chart_type : '';
+  if (fieldName === undefined || fieldName === null) return commandLevel;
+  const fieldCt = fieldSpec(schema.fields ? schema.fields[fieldName] : undefined).chart_type;
+  return fieldCt || commandLevel || 'barplot';
 }
 
 /** Declared fields map for a command ({} when none). */
@@ -58,6 +100,51 @@ export function fieldsFor(commandCharts, commandName) {
 export function enumsFor(commandCharts, commandName) {
   const schema = (commandCharts && commandCharts[commandName]) || {};
   return (schema.enums && typeof schema.enums === 'object') ? schema.enums : {};
+}
+
+/**
+ * Fully resolved per-field specs for a command (1:1 with backend internal):
+ * { [fieldName]: { type?, enum?, chart_type } } — chart_type always resolves
+ * per C2; `type` is omitted when empty, `enum` when absent.
+ */
+function resolveFieldSpecs(fields, commandChart, enumsMap) {
+  const out = {};
+  for (const [fieldName, entry] of Object.entries(fields)) {
+    const spec = fieldSpec(entry);
+    const detailed = {};
+    if (spec.type) detailed.type = spec.type;
+    const enumVals = fieldEnum(fields, fieldName, enumsMap);
+    if (enumVals) detailed.enum = enumVals;
+    detailed.chart_type = spec.chart_type || commandChart || 'barplot';
+    out[fieldName] = detailed;
+  }
+  return out;
+}
+
+/**
+ * fieldsDetailed accessor: prefers the served commandCharts[cmd].fieldsDetailed
+ * (GET /, C2); for pre-C2 backends without it, computes the same resolution
+ * locally from fields + command-level chart_type + enums.
+ */
+export function fieldsDetailedFor(commandCharts, commandName) {
+  const schema = (commandCharts && commandCharts[commandName]) || {};
+  if (schema.fieldsDetailed && typeof schema.fieldsDetailed === 'object' && Object.keys(schema.fieldsDetailed).length) {
+    return schema.fieldsDetailed;
+  }
+  const chart = SUPPORTED_CHART_TYPES.includes(schema.chart_type) ? schema.chart_type : '';
+  return resolveFieldSpecs(fieldsFor(commandCharts, commandName), chart, enumsFor(commandCharts, commandName));
+}
+
+/**
+ * Shared platform normaliser (consumed by OsPie): case-insensitive —
+ * win|windows → 'Windows', linux|bash → 'Linux', anything else (incl.
+ * missing) → 'Other'.
+ */
+export function normalisePlatform(p) {
+  const v = String(p ?? '').toLowerCase();
+  if (/win/.test(v)) return 'Windows';
+  if (/linux|bash/.test(v)) return 'Linux';
+  return 'Other';
 }
 
 /** Flexible numeric parse: strips units/commas ("44.27 %" → 44.27). */
@@ -73,17 +160,31 @@ function tolerantNumber(value) {
   return null;
 }
 
-/** "127 Days, 3 Hours, 42 Minutes" / "2d 3h" → total minutes. null if no match. */
-function durationToMinutes(value) {
+/**
+ * C3: "127 Days, 3 Hours, 42 Minutes" / "2d 3h" / "3.5h" / "-3d" → seconds.
+ * Purely numeric values (incl. "3600") = seconds; unknown unit tokens
+ * ("1y", "2w") and junk return null (passthrough, never guessed).
+ * Mirrors lib/schema.js (C3) 1:1 — keep both in lockstep (parity suite).
+ */
+function durationToSeconds(value) {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
   if (typeof value !== 'string') return null;
-  const s = value;
-  const days = (s.match(/(\d+)\s*(?:days?|d)\b/i) || [])[1];
-  const hours = (s.match(/(\d+)\s*(?:hours?|hrs?|h)\b/i) || [])[1];
-  const minutes = (s.match(/(\d+)\s*(?:minutes?|mins?)\b/i) || [])[1];
-  const bare = tolerantNumber(s);
-  if (!days && !hours && !minutes) return bare !== null ? bare : null; // bare number = minutes
-  return (parseInt(days, 10) || 0) * 1440 + (parseInt(hours, 10) || 0) * 60 + (parseInt(minutes, 10) || 0);
+  const s = value.trim();
+  const num = '(\\d+(?:\\.\\d+)?)';
+  const days = (s.match(new RegExp(`${num}\\s*(?:days?|d)\\b`, 'i')) || [])[1];
+  const hours = (s.match(new RegExp(`${num}\\s*(?:hours?|hrs?|h)\\b`, 'i')) || [])[1];
+  const minutes = (s.match(new RegExp(`${num}\\s*(?:minutes?|mins?)\\b`, 'i')) || [])[1];
+  const secs = (s.match(new RegExp(`${num}\\s*(?:seconds?|secs?|s)\\b`, 'i')) || [])[1];
+  const signed = /^-/.test(s) ? -1 : 1;
+  const anyUnit = days || hours || minutes || secs;
+  if (!anyUnit) {
+    // bare number (optionally signed/decimal) = seconds; anything else passes through
+    return /^[-+]?\d+(?:\.\d+)?$/.test(s) ? signed * parseFloat(s) : null;
+  }
+  return signed * (
+    (parseFloat(days) || 0) * 86400 + (parseFloat(hours) || 0) * 3600 +
+    (parseFloat(minutes) || 0) * 60 + (parseFloat(secs) || 0)
+  );
 }
 
 const MONTHS_SHORT = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
@@ -138,6 +239,7 @@ const BINARY_FALSE = new Set(['false', '0', 'no', 'n', 'off', 'disabled', 'disab
 
 /**
  * Coerce a single value to a declared type. Never throws; unconvertible → original.
+ * 'duration' returns SECONDS (C3 — frozen; backend flip is a pending follow-up).
  */
 export function coerceValue(value, type) {
   switch (type) {
@@ -146,7 +248,7 @@ export function coerceValue(value, type) {
       return n !== null ? n : value;
     }
     case 'duration': {
-      const n = durationToMinutes(value);
+      const n = durationToSeconds(value);
       return n !== null ? n : value;
     }
     case 'datetime':
@@ -186,7 +288,8 @@ export function coerceValue(value, type) {
 }
 
 /**
- * Coerce a result payload against a fields map (string or {type,enum} entries).
+ * Coerce a result payload against a fields map (string or {type,enum,chart_type}
+ * entries). Never mutates the input.
  */
 export function coerceResult(fields, result) {
   if (result === null || result === undefined || typeof result !== 'object') return result;

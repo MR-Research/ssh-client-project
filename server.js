@@ -528,8 +528,10 @@ app.get('/', (req, res) => {
     }
   });
   const availableCommands = command_list.length > 0 ? scriptLib.listCommandNames(command_list) : [];
-  // Per-command rendering contract for the dashboard: chart_type (enum barplot/scatter/pie)
-  // and per-field data types, both from commands.json command_settings[name].
+  // Per-command rendering contract for the dashboard: chart_type (enum barplot/scatter/pie,
+  // legacy command-level fallback), raw per-field declarations (fields), and
+  // fieldsDetailed — every declared field resolved to { type?, enum?, chart_type }
+  // via the C2 order: field.chart_type → command chart_type → 'barplot'.
   const commandCharts = schemaLib.buildSchemas(commandsConfig, availableCommands);
   const serverCommands = {};
   allServers.forEach(server => {
@@ -537,7 +539,15 @@ app.get('/', (req, res) => {
       scriptLib.validateCommandAccess(cmd, server._hierarchy, commandsConfig).allowed
     );
   });
-  res.json({ success: true, totalSites: totalSites, siteIdentifiers: sites, availableServers: allServers.map(s => s.name), availableCommands: availableCommands, commandCharts: commandCharts, serverCommands: serverCommands });
+  // C1: real per-server platform + site + authorized commands (flat availableServers
+  // above stays unchanged for back-compat; frontend falls back to it when absent).
+  const availableServersDetailed = allServers.map(s => ({
+    name: s.name || '',
+    site: s.siteName || '',
+    platform: s.platform || '',
+    allowedCommands: serverCommands[s.name] || []
+  }));
+  res.json({ success: true, totalSites: totalSites, siteIdentifiers: sites, availableServers: allServers.map(s => s.name), availableServersDetailed: availableServersDetailed, availableCommands: availableCommands, commandCharts: commandCharts, serverCommands: serverCommands });
 });
 
 // GET /sites

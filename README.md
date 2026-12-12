@@ -202,7 +202,24 @@ Command configuration with **global** and **per-command** options (see
 | `require_converttojson` | boolean | Append `\| ConvertTo-Json` to PS1 scripts that lack it |
 | `powershell_wrapper` | boolean | Wrap PS1 scripts in `powershell -EncodedCommand` for Windows SSH exec |
 
-**`chart_type`** (optional, per-command): tells the dashboard how to render that command's results. Supported values: `barplot`, `scatter`, `pie`. Unknown values are ignored. The dashboard also receives the map via `GET /` → `commandCharts` (e.g. `{ "get_server_stats": "barplot" }`); commands without a `chart_type` fall back to a barplot.
+**`chart_type`** (optional, per-command *and* per-field): tells the dashboard how to render results. Supported values: `barplot`, `scatter`, `pie`. Unknown values warn and fall back.
+
+- **Per-command** (legacy): `command_settings.<cmd>.chart_type` applies to every field of that command that doesn't declare its own.
+- **Per-field** (preferred): a field declared as an object may carry its own `chart_type`:
+
+```json
+"fields": {
+  "Health": { "type": "categorical", "enum": ["healthy", "degraded", "critical"], "chart_type": "pie" },
+  "Uptime (s)": { "type": "duration", "chart_type": "barplot" },
+  "Disk Usage (%)": "percentage"
+}
+```
+
+Resolution order: **field `chart_type`** → **command `chart_type`** → **`barplot`**.
+The dashboard receives both the raw declaration and a fully-resolved
+`fieldsDetailed` map via `GET /` → `commandCharts.<cmd>.fieldsDetailed.<field>`
+(`{ type?, enum?, chart_type }`). `npm run validate` preserves explicit
+per-field `chart_type` values when syncing from captured mocks.
 
 **Per-command configuration**:
 
@@ -453,17 +470,22 @@ islands + Bootstrap 5.3 + ApexCharts + Leaflet) lives in `frontend/`:
 
 - **Main dashboard** (`/`): KPI hero, world map of sites (GPS from
   `servers.json` `site.lat`/`site.lon` + a fallback coord table), servers by
-  site/OS, a run console (scope + command + summarize/raw modes, live NDJSON
-  streaming, activity log, filter chips), Run Detail chart row, recent runs
-  and quick actions
+  site, a **floating bottom-bar run console** (scope + command + summarize/raw
+  modes, live NDJSON streaming; collapsed strip shows status + Total ✓/✗
+  counters, expandable drawer holds the results table, activity log and
+  command/site/server selector filters), servers-by-OS donut next to Quick
+  Actions (real `platform` field from servers.json), a unified Run Detail card
+  (follows the live run, then promotes to the stored manifest) and recent runs
 - **Past runs** (`/runs`, detail via `/runs#run/<id>`): every client's runs
   are recorded by the **backend** into the shared `results/` directory
   (`results/<runId>/run-manifest.json` + `results.ndjson`, pruned by
   `RESULTS_MAX_RUNS`/`RESULTS_RETENTION_DAYS`) and browsable via
   `GET /results`
-- **Chart types per command**: `commands.json` `command_settings.<cmd>`
-  `chart_type` (`barplot`/`scatter`/`pie`; empty = barplot) and `fields`
-  (per-property data types) drive widget choice and value coercion — see the
+- **Chart types per field**: `commands.json` `command_settings.<cmd>.fields.<f>`
+  may declare a per-field `chart_type` (`barplot`/`scatter`/`pie`); resolution
+  is field → legacy per-command → barplot. `duration` fields are elapsed
+  **seconds** and plot as per-server bars with a seconds/minutes/hours/days/
+  years axis summarizer — see the
   rendering contract in `docs/IMPLEMENTATION_PLAN.md`
 - Same-origin access to the API through an `/api` proxy in both dev (Vite
   plugin) and prod (frontend Express server) — no CORS configuration needed

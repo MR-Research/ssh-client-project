@@ -1,16 +1,25 @@
 // ChartHost — the one chart panel used everywhere results are visualized
 // (Run Detail row on the main dashboard, Run Detail panel on /runs).
-// Picks the base renderer from the command's chart_type (GET / → commandCharts;
-// '' = barplot default) and shows the STYLE.md §6 plot-type chips — the active
-// chip is the configured type, the others preview that renderer on the
-// current data. All renders are ApexCharts (themed per STYLE.md §4 via theme.js).
+// Picks each plot PER FIELD — C2 (Round-3 item 6): field chart_type →
+// command-level chart_type → 'barplot' (via chartTypeFor(cc, cmd, field);
+// GET / → commandCharts) — and shows the STYLE.md §6 plot-type chips: the
+// active chip is the field's resolved type, the others PREVIEW that
+// renderer on the current data (clicking a chip is a local override; it does
+// not change the schema). All renders are ApexCharts (themed per STYLE.md §4
+// via theme.js).
 //
 // Schema-type renderers (type system: percentage/number/duration/datetime/
 // date/time/categorical/binary):
-//   percentage/number → bar / scatter / pie per the command's chart_type
+//   percentage/number → bar / scatter / pie per the FIELD's resolved
+//     chart_type (C2; command-level value is only the fallback)
 //     (percentage axes 0–100 with % ticks; pie keeps the share-of-total
 //     numeric pair, e.g. Disk Used/Free, else the ok/failed split)
-//   duration          → horizontal bar, "2d 3h 42m"-style tick labels
+//   duration          → C3 (Round-3 item 7): values are elapsed SECONDS —
+//     vertical bar, x-axis = server name, y-axis = seconds, with a unit
+//     summarisation selector on the card (Auto | s | min | hr | day | yr):
+//     Auto = largest unit where the max value ≥ 1; axis values are divided
+//     by the unit factor and the axis title carries the unit
+//     ("Uptime (s) (days)"); ticks are human-readable ("127d 3h")
 //   datetime/date/time → scatter on an ApexCharts xaxis.type 'datetime' axis
 //   categorical       → value-count histogram; enum-declared values are always
 //     present (count 0 when absent), out-of-enum observations flagged
@@ -22,6 +31,9 @@
 // deep-merges ON TOP of options and clobbers options.chart.type — so every
 // ReactApexChart below passes `type` explicitly, or it would all render as
 // line charts (and v8 throws for flat number series on a line → blank).
+// Round-2 proof: instance reuse across type changes corrupts charts (stale
+// datetime series on a categorical axis → "invalid Date format"), so every
+// chart is keyed by renderer + resolved chart type + field (+ command).
 //
 // `disabled` (opt-in, main-dashboard Run Detail row only): controls render
 // disabled/muted and the chart area shows an empty-state placeholder. The
@@ -31,19 +43,30 @@
 // placeholder (no console errors, no blank canvas).
 import { useEffect, useMemo, useState } from 'react';
 import ReactApexChart from 'react-apexcharts';
-import { chartTypeFor, fieldsFor, fieldType, fieldEnum, enumsFor } from '../lib/schema';
-import { parseNumeric, formatUptime } from '../lib/metrics';
+import { chartTypeFor, coerceValue, fieldsFor, fieldType, fieldEnum, enumsFor } from '../lib/schema';
+import { parseNumeric, DURATION_UNIT_FACTORS, autoDurationUnit, formatDurationSeconds } from '../lib/metrics';
 import { apexOptions, PALETTE, ERROR_COLOR, GRID_COLOR } from '../lib/theme';
 
 const TYPES = ['barplot', 'scatter', 'pie'];
+
+/** Field-selector plot-type markers (C2): the resolved per-field chart type. */
+const CHART_TYPE_META = { barplot: '📊 barplot', scatter: '📈 scatter', pie: '🥧 pie' };
 
 const toNum = v => {
   const n = typeof v === 'number' ? v : parseNumeric(v);
   return n == null ? null : n;
 };
 
-/** "2d 3h 42m"-style labels for duration axis ticks / tooltips. */
-const fmtDur = v => (v == null ? '—' : formatUptime(v));
+/**
+ * Duration metric → elapsed seconds (C3): already-coerced numbers pass
+ * through; raw strings run the schema parser ("2d 3h" → 183600, "3600s" →
+ * 3600, "127 Days, 3 Hours, 42 Minutes" → 10986120). null when unparseable.
+ */
+const toSeconds = v => {
+  if (v === null || v === undefined || v === '') return null;
+  const c = coerceValue(v, 'duration');
+  return typeof c === 'number' && Number.isFinite(c) ? c : null;
+};
 
 /** Coerced datetime/date/time value → epoch ms for an Apex datetime axis. */
 const toEpoch = (v, type) => {
@@ -90,6 +113,7 @@ export default function ChartHost({
   rows = [], commandName = '', commandCharts = {},
   height = 280, disabled = false, discoveryError = null
 }) {
+  // Legacy command-level type (C2 fallback source / chips default context).
   const configured = chartTypeFor(commandCharts, commandName) || 'barplot';
   const fields = fieldsFor(commandCharts, commandName);
   const enums = enumsFor(commandCharts, commandName);
@@ -98,11 +122,14 @@ export default function ChartHost({
     [fields, commandName, rows.map(r => Object.keys(r.metrics || {}).sort().join('\u0000')).join('\u0001')]
   );
 
-  const [active, setActive] = useState(configured);
+  // Chip selection is a PREVIEW override only — null = "use the field's
+  // resolved plot type (C2: field chart_type → command → 'barplot')".
+  const [active, setActive] = useState(null);
   const [field, setField] = useState('');
+  const [durUnit, setDurUnit] = useState('auto'); // C3 duration unit selector
 
-  // Command (schema) changes → back to the configured plot type.
-  useEffect(() => { setActive(configured); }, [configured, commandName]);
+  // Command (schema) changes → back to per-field resolution, reset unit pick.
+  useEffect(() => { setActive(null); setDurUnit('auto'); }, [configured, commandName]);
   // Never leave an empty-looking select: keep the selection if still valid,
   // otherwise default to the FIRST chartable field. (No data → disabled
   // "— no fields yet —" placeholder is rendered instead.)
@@ -112,18 +139,21 @@ export default function ChartHost({
 
   const selType = fieldType(fields, field);
   const selEnum = fieldEnum(fields, field, enums);
+  // C2: the selected field's resolved plot type (always a valid type).
+  const resolved = field ? chartTypeFor(commandCharts, commandName, field) : '';
   const labels = rows.map((r, i) => r.serverId || r.host || r.site || `row ${i + 1}`);
   const values = rows.map(r => toNum(r.metrics[field]));
 
   // Which renderer owns the selected field: schema type takes precedence;
-  // the §6 chips (barplot/scatter/pie) apply to percentage/number fields.
+  // the §6 chips (barplot/scatter/pie) apply to percentage/number fields,
+  // whose default is now the PER-FIELD resolved type (C2).
   let renderer;
-  if (field && !TYPE_META[selType]) renderer = active;
-  else if (selType === 'categorical') renderer = 'categorical';
+  if (field && !TYPE_META[selType]) renderer = active || resolved || 'barplot';
+  else if (selType === 'categorical') renderer = resolved === 'pie' ? 'catpie' : 'categorical';
   else if (selType === 'binary') renderer = 'binary';
-  else if (selType === 'duration') renderer = 'hbar';
+  else if (selType === 'duration') renderer = 'durbar';
   else if (selType === 'datetime' || selType === 'date' || selType === 'time') renderer = 'timeaxis';
-  else renderer = active;
+  else renderer = active || resolved || 'barplot';
 
   let chart;
   if (!rows.length) {
@@ -153,32 +183,46 @@ export default function ChartHost({
         <div className="p-3 text-secondary small">No data yet — charts render as results stream in.</div>
       );
     }
-  } else if (renderer === 'hbar') {
-    // duration → horizontal bar with "2d 3h 42m"-style tick labels.
+  } else if (renderer === 'durbar') {
+    // C3: duration values are elapsed SECONDS → bar plot, x-axis = server
+    // name, y-axis = seconds. The unit selector divides the axis values;
+    // "Auto" picks the largest unit where the max value is ≥ 1.
+    const secs = rows.map(r => toSeconds(r.metrics[field]));
+    const present = secs.filter(v => v != null);
+    const maxSec = present.length ? Math.max(...present) : 0;
+    const unit = durUnit !== 'auto' && DURATION_UNIT_FACTORS[durUnit] ? durUnit : autoDurationUnit(maxSec);
+    const factor = DURATION_UNIT_FACTORS[unit];
+    const unitPlural = { s: 'seconds', min: 'minutes', hr: 'hours', day: 'days', yr: 'years' }[unit];
     chart = (
       <ReactApexChart
-key={`${renderer}:${field}:${commandName}`}
+        key={`durbar:${resolved}:${field}:${commandName}`}
         type="bar"
         options={{
           ...apexOptions({ type: 'bar', height }),
-          plotOptions: { bar: { horizontal: true } },
           xaxis: {
-            labels: { formatter: fmtDur },
-            tickAmount: 4
+            categories: labels,
+            labels: { rotate: labels.length > 8 ? -35 : 0, rotateLabels: labels.length > 8 ? -35 : 0, fontSize: '10px' }
           },
           yaxis: {
-            max: 8,
-            labels: { formatter: v => (labels.includes(v) ? v : `${Math.round(v)} rows`) }
+            min: 0,
+            title: { text: `${field} (${unitPlural})`, style: { fontSize: '11px', color: '#6c757d', fontWeight: 600 } },
+            // Human-readable ticks: rescale the (unit-divided) tick back to
+            // seconds and format it; the axis title carries the unit.
+            labels: { formatter: v => (v == null ? '' : formatDurationSeconds(v * factor)) }
+          },
+          tooltip: {
+            theme: 'light',
+            y: { formatter: v => (v == null ? '—' : `${formatDurationSeconds(v * factor)} (${formatDurationSeconds(v * factor, unit)})`) }
           }
         }}
-        series={[{ name: field, data: values }] }
+        series={[{ name: field, data: secs.map(v => (v == null ? null : v / factor)) }]}
         width="100%"
       />
     );
   } else if (renderer === 'timeaxis') {
     // datetime/date/time → points per server on a datetime axis.
     const ticks = selType === 'date'
-      ? v => v
+      ? v => (typeof v === 'number' ? new Date(v).toISOString().slice(0, 10) : String(v))
       : selType === 'time'
         ? v => toHHMM(v)
         : v => new Date(v).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' });
@@ -188,7 +232,7 @@ key={`${renderer}:${field}:${commandName}`}
       .filter(Boolean);
     chart = (
       <ReactApexChart
-key={`${renderer}:${field}:${commandName}`}
+        key={`timeaxis:${resolved}:${field}:${commandName}`}
         type="scatter"
         options={{
           ...apexOptions({ type: 'scatter', height }),
@@ -220,7 +264,7 @@ key={`${renderer}:${field}:${commandName}`}
     const flagged = [...cats.map(() => 0), ...odd.map(x => x[1])];
     chart = (
       <ReactApexChart
-key={`${renderer}:${field}:${commandName}`}
+        key={`categorical:${resolved}:${field}:${commandName}`}
         type="bar"
         options={{
           ...apexOptions({
@@ -250,6 +294,50 @@ key={`${renderer}:${field}:${commandName}`}
         width="100%"
       />
     );
+  } else if (renderer === 'catpie') {
+    // Categorical field resolved to pie (C2): donut of value counts, enum
+    // values always present, out-of-enum observations flagged.
+    const counts = {};
+    rows.forEach(r => {
+      const v = r.metrics[field];
+      if (v === null || v === undefined || v === '') return;
+      const key = typeof v === 'string' ? v : String(v);
+      counts[key] = (counts[key] || 0) + 1;
+    });
+    const cats = (selEnum || []).map(v => [v, counts[v] || 0]);
+    const seen = new Set(selEnum || []);
+    const odd = Object.entries(counts).filter(([v]) => !seen.has(v)).map(([v, c]) => [`${v} ⚠ (not in enum)`, c]);
+    const entries = [...cats, ...odd];
+    chart = (
+      <ReactApexChart
+        key={`catpie:${resolved}:${field}:${commandName}`}
+        type="donut"
+        options={{
+          ...apexOptions({
+            type: 'donut', height,
+            colors: [...PALETTE, ERROR_COLOR].slice(0, entries.length)
+          }),
+          stroke: { width: 0 },
+          legend: { position: 'right', fontSize: 11 },
+          labels: entries.map(([v]) => v),
+          plotOptions: {
+            pie: {
+              donut: {
+                size: '74%',
+                labels: {
+                  show: true,
+                  total: { show: true, label: `${field} values`, fontSize: '11px' },
+                  fontSize: '16px', color: '#343a40'
+                }
+              }
+            }
+          },
+          tooltip: { theme: 'light', y: { formatter: v => `${v} of ${rows.length} row${rows.length === 1 ? '' : 's'}` } }
+        }}
+        series={entries.map(([, c]) => c)}
+        width="100%"
+      />
+    );
   } else if (renderer === 'binary') {
     const t = rows.filter(r => r.metrics[field] === true).length;
     const f = rows.filter(r => r.metrics[field] === false).length;
@@ -257,7 +345,7 @@ key={`${renderer}:${field}:${commandName}`}
     const seriesData = [t, f, ...(other > 0 ? [other] : [])];
     chart = (
       <ReactApexChart
-key={`${renderer}:${field}:${commandName}`}
+        key={`binary:${resolved}:${field}:${commandName}`}
         type="donut"
         options={{
           ...apexOptions({
@@ -285,11 +373,11 @@ key={`${renderer}:${field}:${commandName}`}
         width="100%"
       />
     );
-  } else if (active === 'barplot') {
+  } else if (renderer === 'barplot') {
     const isPct = selType === 'percentage';
     chart = (
       <ReactApexChart
-key={`${renderer}:${field}:${commandName}`}
+        key={`barplot:${resolved}:${field}:${commandName}`}
         type="bar"
         options={{
           ...apexOptions({ type: 'bar', height }),
@@ -311,10 +399,10 @@ key={`${renderer}:${field}:${commandName}`}
         width="100%"
       />
     );
-  } else if (active === 'scatter') {
+  } else if (renderer === 'scatter') {
     chart = (
       <ReactApexChart
-key={`${renderer}:${field}:${commandName}`}
+        key={`scatter:${resolved}:${field}:${commandName}`}
         type="scatter"
         options={{
           ...apexOptions({ type: 'scatter', height }),
@@ -337,54 +425,50 @@ key={`${renderer}:${field}:${commandName}`}
       />
     );
   } else {
-    // pie → donut: share-of-total numeric pairs (RAM Used/Free, Disk Used/Free)
-    // when the pair is present in the data, otherwise the ok/failed split.
-    const pairs = [
-      ['RAM Used (GB)', 'RAM Free (GB)', 'RAM'],
-      ['Disk Used (GB)', 'Disk Free (GB)', 'Disk']
-    ].filter(([a, b]) =>
-      rows.some(r => toNum(r.metrics[a]) != null) && rows.some(r => toNum(r.metrics[b]) != null));
-    const [a, b, unit] = pairs[0] || [];
-    const v1 = a ? rows.reduce((s, r) => s + (toNum(r.metrics[a]) || 0), 0) : 0;
-    const v2 = b ? rows.reduce((s, r) => s + (toNum(r.metrics[b]) || 0), 0) : 0;
+    // pie/donut is FIELD-DRIVEN (review Finding 2): plot the SELECTED field
+    // as each server's share of it — never an unrelated hardcoded pair.
+    // Numeric-ish values only; when nothing positive exists (or the field is
+    // textual), fall back to the OK/Failed result split with honest labels.
+    const shares = rows.map(r => toNum(r.metrics[field]));
+    const total = shares.reduce((s, v) => s + (v != null && v > 0 ? v : 0), 0);
     const ok = rows.filter(r => r.status).length;
     const failed = rows.length - ok;
-    const isPair = !!a && v1 + v2 > 0;
+    const useShares = total > 0;
     chart = (
       <ReactApexChart
-key={`${renderer}:${field}:${commandName}`}
+        key={`pie:${resolved}:${field}:${commandName}`}
         type="donut"
         options={{
           ...apexOptions({
             type: 'donut', height,
-            colors: isPair ? [PALETTE[0], GRID_COLOR] : [PALETTE[0], ERROR_COLOR]
+            colors: useShares ? PALETTE : [PALETTE[0], ERROR_COLOR]
           }),
           stroke: { width: 0 },
           legend: { position: 'right', fontSize: 11 },
-          labels: isPair ? [a, b] : ['OK', 'Failed'],
+          labels: useShares ? labels : ['OK', 'Failed'],
           plotOptions: {
             pie: {
               donut: {
-                size: '78%',
+                size: useShares ? '62%' : '78%',
                 labels: {
                   show: true,
-                  total: { show: true, label: isPair ? `${unit} total` : 'results', fontSize: '11px' },
-                  fontSize: '18px',
+                  total: { show: true, label: useShares ? `${field} by server` : 'results', fontSize: '10px' },
+                  fontSize: useShares ? '12px' : '18px',
                   color: '#343a40'
                 }
               }
             }
-          }
+          },
+          tooltip: { theme: 'light' }
         }}
-        series={isPair
-          ? [Math.round(v1 * 100) / 100, Math.round(v2 * 100) / 100]
-          : [ok, failed]}
+        series={useShares ? shares.map(v => (v != null && v > 0 ? Math.round(v * 100) / 100 : 0)) : [ok, failed]}
         width="100%"
       />
     );
   }
 
   const chipsVisible = TYPE_META[selType]?.chips !== false;
+  const effectiveType = active || resolved || 'barplot';
 
   return (
     <div>
@@ -398,14 +482,32 @@ key={`${renderer}:${field}:${commandName}`}
               <button
                 key={t}
                 type="button"
-                className={t === renderer ? 'chip active' : 'chip'}
+                className={t === effectiveType ? 'chip active' : 'chip'}
                 disabled={disabled}
                 style={disabled ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
                 onClick={() => setActive(t)}
-                aria-pressed={t === renderer}
-                title={t === configured ? 'Configured plot type for this command' : `Preview as ${t}`}
+                aria-pressed={t === effectiveType}
+                title={t === effectiveType ? 'Resolved plot type for this field (field chart_type → command → barplot, C2)' : `Preview as ${t}`}
               >
                 {t}
+              </button>
+            ))}
+          </span>
+        )}
+        {renderer === 'durbar' && (
+          <span className="d-flex gap-1 flex-wrap" role="group" aria-label="Duration unit">
+            {['auto', 's', 'min', 'hr', 'day', 'yr'].map(u => (
+              <button
+                key={u}
+                type="button"
+                className={u === durUnit ? 'chip active' : 'chip'}
+                disabled={disabled}
+                style={disabled ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
+                onClick={() => setDurUnit(u)}
+                aria-pressed={u === durUnit}
+                title={u === 'auto' ? 'Auto: largest unit where the max value is ≥ 1' : `Show the axis in ${u}`}
+              >
+                {u === 'auto' ? 'Auto' : u}
               </button>
             ))}
           </span>
@@ -423,7 +525,7 @@ key={`${renderer}:${field}:${commandName}`}
             {!rows.length && <option value="">— no fields yet —</option>}
             {rows.length > 0 && fieldOptions.map(f => (
               <option key={f} value={f}>
-                {f} · {TYPE_META[fieldType(fields, f)]?.label || 'auto #'}
+                {f} · {TYPE_META[fieldType(fields, f)]?.label || 'auto #'} · {CHART_TYPE_META[chartTypeFor(commandCharts, commandName, f)] || '📊 barplot'}
               </option>
             ))}
           </select>
@@ -433,7 +535,9 @@ key={`${renderer}:${field}:${commandName}`}
         {field && TYPE_META[selType]
           ? `field type ${selType}${selEnum ? ` (enum: ${selEnum.join(' / ')})` : ''} drives the plot`
           : 'chart type from command chart_type (barplot | scatter | pie)'}
-        {renderer === active ? '' : ` · configured: ${configured} (previewing ${renderer})`}
+        {chipsVisible && field && active && active !== resolved ? ` · resolved ${resolved} (previewing ${active})` : ''}
+        {chipsVisible && field && !active && resolved !== configured ? ` · resolved ${resolved} (command default: ${configured})` : ''}
+        {renderer === 'durbar' ? ` · values are elapsed seconds (C3), axis unit: ${durUnit === 'auto' ? 'auto' : durUnit}` : ''}
       </div>
       {chart}
     </div>

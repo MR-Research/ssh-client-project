@@ -11,8 +11,11 @@ interface Props {
   title?: string;
   breadcrumb?: string;
   active?: string;
+  /** Round 3 (item 3): render the fixed bottom-bar shell (bottombar slot) and
+      reserve its height as app-shell padding. Dashboard only. */
+  bottomBar?: boolean;
 }
-const { title = 'SSH Ops Dashboard', breadcrumb = 'Dashboard', active = 'dashboard' } = Astro.props;
+const { title = 'SSH Ops Dashboard', breadcrumb = 'Dashboard', active = 'dashboard', bottomBar = false } = Astro.props;
 
 const NAV = [
   { key: 'dashboard', label: 'Dashboard', href: '/' },
@@ -80,7 +83,7 @@ const sidebarInner = (mobile = false) => `
         <div class="offcanvas-body d-flex flex-column p-2" set:html={sidebarInner(true)} />
       </div>
 
-      <div class="main-col flex-fill d-flex flex-column" style="min-width: 0;">
+      <div class={bottomBar ? 'main-col flex-fill d-flex flex-column has-bottombar' : 'main-col flex-fill d-flex flex-column'} style="min-width: 0;">
         <header class="topbar">
           <button class="btn btn-outline-secondary btn-sm d-lg-none" data-bs-toggle="offcanvas" data-bs-target="#sb-mobile" aria-label="Open navigation">☰</button>
           <nav aria-label="Breadcrumb">
@@ -105,6 +108,12 @@ const sidebarInner = (mobile = false) => `
         <footer class="px-3 pb-2 text-end" style="font-size: 10px; color: #adb5bd;">
           ssh-ops dashboard · read-only · static build
         </footer>
+
+        {bottomBar && (
+          <div class="bottombar" aria-label="Run console bar">
+            <slot name="bottombar" />
+          </div>
+        )}
       </div>
     </div>
 
@@ -235,6 +244,55 @@ const sidebarInner = (mobile = false) => `
       .chip-link { font-size: 11px; color: #0d6efd; text-decoration: none; }
       .prog-track { background: #e9ecef; border: 1px solid #dee2e6; border-radius: 6px; height: 10px; overflow: hidden; }
       .prog-fill { background: #6c757d; border-radius: 5px; height: 100%; }
+
+      /* Bottom bar shell (round 3, item 3) — fixed sibling of the sticky
+         top bar. --app-bottombar-h is the strip height: .main-col reserves
+         it as padding-bottom so nothing is occluded at scroll end; the strip
+         itself is exactly that tall and the drawer sits directly above it
+         (bottom: var(--app-bottombar-h)). Two-row strip <md, one row at md+.
+         z-index 1030: above the top bar (1020), the fixed sidebar (1025)
+         and Leaflet panes/controls (≤1000); below offcanvas (1045) and
+         modals (≥1050). At lg+ the sidebar is fixed, so the bar and drawer
+         are offset by its width (220px, 64px when collapsed). */
+      :root { --app-bottombar-h: 124px; }
+      @media (min-width: 768px) { :root { --app-bottombar-h: 58px; } }
+      .bottombar { position: fixed; bottom: 0; left: 0; right: 0; z-index: 1030; background: #ffffff; border-top: 2px solid #dee2e6; }
+      @media (min-width: 992px) {
+        .bottombar { left: 220px; transition: left .2s ease; }
+        .app-shell.sb-collapsed .bottombar { left: 64px; }
+      }
+      .main-col.has-bottombar { padding-bottom: calc(var(--app-bottombar-h) + 16px); }
+
+      /* Strip — the always-visible control row (Start/Stop, scope, command,
+         status dot, counters, chevron). */
+      .bottombar-strip { height: calc(var(--app-bottombar-h) - 2px); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 12px; }
+      .rc-strip-main { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; }
+      .rc-strip-main select { flex: 1 1 0; min-width: 0; }
+      .rc-strip-side { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
+      @media (max-width: 767.98px) {
+        .rc-strip-main { flex-basis: 100%; }
+        .rc-strip-side { flex-basis: 100%; justify-content: space-between; }
+      }
+      .rc-status { white-space: nowrap; }
+      .rc-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #adb5bd; flex: 0 0 auto; }
+      .rc-dot.running { background: #ffc107; animation: rc-pulse 1.2s ease-in-out infinite; }
+      .rc-dot.completed { background: #198754; }
+      .rc-dot.aborted { background: #fd7e14; }
+      .rc-dot.error { background: #dc3545; }
+      @keyframes rc-pulse { 50% { opacity: .3; } }
+      .rc-counters { white-space: nowrap; }
+
+      /* Drawer — expandable results/activity area above the strip: ≤45vh
+         with internal scrolling at md+; near-full-height on small screens.
+         Same sidebar offset rules as the bar. */
+      .bottombar-drawer { position: fixed; left: 0; right: 0; bottom: var(--app-bottombar-h); z-index: 1030; max-height: 45vh; overflow-y: auto; background: #ffffff; border-top: 2px solid #dee2e6; box-shadow: 0 -6px 16px rgba(33, 37, 41, 0.12); }
+      @media (min-width: 992px) {
+        .bottombar-drawer { left: 220px; transition: left .2s ease; }
+        .app-shell.sb-collapsed .bottombar-drawer { left: 64px; }
+      }
+      @media (max-width: 767.98px) {
+        .bottombar-drawer { max-height: calc(100vh - var(--app-bottombar-h) - 70px); }
+      }
 
       /* Console / activity log (STYLE.md §4) */
       .console-card { background: #212529 !important; border-color: #343a40 !important; color: #dee2e6; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }

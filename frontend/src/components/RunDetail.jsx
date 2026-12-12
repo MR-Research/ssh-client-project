@@ -1,27 +1,57 @@
-// RunDetail — wireframe 03 Panel B / STYLE.md §7 idiom, hash-routed at
-// /runs#run/<id> (client-side only, no navigation): breadcrumb + mono run id
-// + status badge over "GET /api/results/:id", a compact KPI card row (manifest
-// counters + summarizeRows averages over the stored envelopes), a ChartHost
-// row (plot-type chips + ApexCharts per the command's chart_type, envelopes
-// coerced via coerceResult against each row's command schema), a
-// GenericResultsTable ("Results by command" selector drives its all/pinned
-// mode), and a small Leaflet map thumbnail of the included sites. ✕ returns
-// to the list.
-import { useEffect, useState } from 'react';
-import { discover, getRun } from '../lib/api';
+// RunDetail — the UNIFIED run-detail widget (round 3, item 5). One component
+// serves both:
+//
+//   • STORED runs — the pre-existing /runs hash-routed view (useRunHash,
+//     `GET /api/results/:id`): breadcrumb + mono run id + status badge,
+//     compact KPI card row (manifest counters + summarizeRows averages),
+//     ChartHost row, GenericResultsTable ("Results by command" selector
+//     drives its all/pinned mode), and a small Leaflet map thumbnail.
+//     /runs#run/<id> behaviour is UNCHANGED (no `dashboard`/`live` props
+//     there → the stored code path runs exactly as before).
+//
+//   • LIVE runs — dashboard mode (`dashboard` prop): no hash routing (avoids
+//     /runs#run/<id> collisions); in-page state only. Follows the
+//     RunConsole island via the 'dashboard:live-run' DOM event (the same
+//     cross-island pattern as 'dashboard:quick-run' / 'dashboard:refresh'):
+//     renders progressively as the NDJSON stream delivers snapshots, shows
+//     COMPLETED/ABORTED/ERROR when the run finishes, and — once the backend
+//     has persisted the finished run (listRuns(1) shows a newer id) —
+//     promotes to the stored view for full manifest KPIs. When idle it
+//     shows the most recent stored run; with no runs recorded it shows a
+//     hint card.
+//
+// Prop contract: { runId?, live?, dashboard?, fallback? }
+//   runId     — explicit stored-run id (overrides the hash when set);
+//   live      — live-run handle for same-tree embeds: { status
+//               ('running'|'completed'|'aborted'|'error'), rows (coerced
+//               display rows), commandCharts, commandName, startedAt,
+//               finishedAt };
+//   dashboard — true on the main dashboard: event-following mode above;
+//   fallback  — site-coords fallback for the WorldMap thumbnail.
+import { useEffect, useRef, useState } from 'react';
+import { discover, getRun, listRuns } from '../lib/api';
 import { coerceResult, fieldsFor } from '../lib/schema';
-import { summarizeRows, formatUptime } from '../lib/metrics';
+import { summarizeRows, formatUptime, formatDurationSeconds } from '../lib/metrics';
 import { useRunHash } from '../lib/use-hash-route';
 import ChartHost from './ChartHost.jsx';
 import GenericResultsTable from './GenericResultsTable.jsx';
 import WorldMap from './WorldMap.jsx';
 
-export default function RunDetail({ fallback = {} }) {
-  const { runId, closeRun } = useRunHash();
+export default function RunDetail({ fallback = {}, runId = null, live: liveProp = null, dashboard = false }) {
+  const { runId: hashRunId, closeRun } = useRunHash();
   const [disc, setDisc] = useState(null);
   const [run, setRun] = useState(null);
   const [error, setError] = useState(null);
   const [pinnedCmd, setPinnedCmd] = useState('');
+
+  // Dashboard (live) mode state — in-page only, never touches the hash.
+  const [live, setLive] = useState(null);
+  const [storedId, setStoredId] = useState(null);
+  const [listError, setListError] = useState(null);
+  const [listChecked, setListChecked] = useState(false);
+  const liveRef = useRef(null);
+  const baselineRef = useRef(null); // newest run id seen while idle
+  useEffect(() => { liveRef.current = live; }, [live]);
 
   // Discovery once (commandCharts + site coords for the map thumbnail).
   useEffect(() => {
@@ -31,9 +61,14 @@ export default function RunDetail({ fallback = {} }) {
     return () => { alive = false; };
   }, [disc]);
 
-  // Load the run whenever the hash route target changes.
+  // The stored target: dashboard → in-page state; /runs → explicit prop (if
+  // any) or the hash route. On /runs (no props) this is the hash id, so the
+  // fetch flow below is byte-identical to the pre-round-3 component.
+  const storedTarget = dashboard ? storedId : (runId ?? hashRunId);
+
+  // Load the run whenever the stored target changes.
   useEffect(() => {
-    if (!runId) {
+    if (!storedTarget) {
       setRun(null);
       setError(null);
       return;
@@ -42,84 +77,197 @@ export default function RunDetail({ fallback = {} }) {
     setRun(null);
     setError(null);
     setPinnedCmd('');
-    getRun(runId)
+    getRun(storedTarget)
       .then(r => alive && setRun(r))
       .catch(e => alive && setError(String(e?.message || e)));
     return () => { alive = false; };
-  }, [runId]);
+  }, [storedTarget]);
 
-  if (!runId) return null;
+  // Dashboard mode: follow the RunConsole island.
+  useEffect(() => {
+    if (!dashboard) return undefined;
+    let alive = true;
 
-  const cc = disc?.commandCharts || {};
+    // A finished (or client-aborted) run has been persisted by the backend
+    // before the stream closed → switch to the stored view (full manifest
+    // KPIs) when a newer run id appears; otherwise keep the live view.
+    const promoteLatest = () => {
+      listRuns(1).then(r => {
+        const latest = (r.runs || [])[0] || null;
+        if (latest && latest.id !== baselineRef.current) {
+          baselineRef.current = latest.id;
+          setLive(null);
+          setStoredId(latest.id);
+        }
+      }).catch(() => { /* keep the live view */ });
+    };
+
+    // Idle start: most recent stored run (listRuns(1)) if any.
+    const loadLatest = () => {
+      listRuns(1)
+        .then(r => {
+          if (!alive) return;
+          const latest = (r.runs || [])[0] || null;
+          baselineRef.current = latest ? latest.id : null;
+          setListError(null);
+          setListChecked(true);
+          if (!liveRef.current) setStoredId(baselineRef.current);
+        })
+        .catch(e => {
+          if (alive) { setListChecked(true); setListError(String(e?.message || e)); }
+        });
+    };
+    loadLatest();
+
+    const h = e => {
+      const d = e?.detail;
+      if (!d) return;
+      if (d.hasRun) {
+        setLive({
+          status: d.running ? 'running' : (d.runError ? 'error' : d.aborted ? 'aborted' : 'completed'),
+          rows: d.rows || [],
+          commandCharts: d.commandCharts || {},
+          commandName: d.commandName || '',
+          startedAt: d.startedAt || null,
+          finishedAt: d.finishedAt || null,
+        });
+        if (!d.running) promoteLatest();
+      } else if (liveRef.current) {
+        setLive(null);
+        promoteLatest(); // a persisted zero-result run would still be newest
+      }
+    };
+    window.addEventListener('dashboard:live-run', h);
+    return () => {
+      alive = false;
+      window.removeEventListener('dashboard:live-run', h);
+    };
+  }, [dashboard]);
+
+  // A new live run (new startedAt token) resets the table's pin — mirrors the
+  // stored-target reset above.
+  const liveToken = live ? live.startedAt : null;
+  useEffect(() => { if (liveToken) setPinnedCmd(''); }, [liveToken]);
+
+  if (!live && !storedTarget && !dashboard) return null;
+
+  // Dashboard idle state: nothing live, no stored run selected → hint card.
+  if (dashboard && !live && !storedTarget) {
+    return (
+      <div className="dash-card">
+        <div className="dash-card-head">
+          <span className="dash-card-title">Run Detail</span>
+          <span className="badge rounded-pill badge-neutral">IDLE</span>
+          <span className="dash-card-meta">follows the run console — in-page state only (no hash routing)</span>
+        </div>
+        <div className="px-3 pb-3">
+          {listError
+            ? <div className="alert alert-danger py-2 small mb-0" role="alert">Could not load run history: {listError}</div>
+            : !listChecked
+              ? <div className="text-secondary small">Loading run history…</div>
+              : <div className="text-secondary small">No runs recorded yet — start a run from the Run Console bar and it will appear here as the stream delivers results.</div>}
+        </div>
+      </div>
+    );
+  }
+
+  // ── Shared body: stored data or live data feed the same frames ─────────
+  const isLive = !!live;
+  const cc = isLive ? (live.commandCharts || {}) : (disc?.commandCharts || {});
   // Stored envelopes → display rows; each envelope is coerced against the
   // schema of ITS OWN command before flattening (multi-command runs).
-  const rows = (run?.results || []).map(env => {
-    const command = env?.commandName || '';
-    return {
-      command,
-      platform: env?.server?.platform || '',
-      host: env?.server?.host || '',
-      serverId: env?.server?.name || '',
-      site: env?.server?.site || '',
-      status: env?._ssh_status === true,
-      error: env?._ssh_error || null,
-      metrics: coerceResult(fieldsFor(cc, command), env?.json_response || {})
-    };
-  });
+  // Live rows arrive already coerced from the console.
+  const rows = isLive
+    ? (live.rows || [])
+    : (run?.results || []).map(env => {
+      const command = env?.commandName || '';
+      return {
+        command,
+        platform: env?.server?.platform || '',
+        host: env?.server?.host || '',
+        serverId: env?.server?.name || '',
+        site: env?.server?.site || '',
+        status: env?._ssh_status === true,
+        error: env?._ssh_error || null,
+        metrics: coerceResult(fieldsFor(cc, command), env?.json_response || {})
+      };
+    });
   // Commands actually present in this run's results, in order of appearance —
   // options for the "Results by command" selector.
   const presentCommands = [...new Set(rows.map(r => r.command).filter(Boolean))];
 
-  const m = run?.manifest;
+  const m = isLive ? null : run?.manifest;
   const sum = summarizeRows(rows);
-  const chartCmd = m?.query?.commandName && m.query.commandName !== 'all'
-    ? m.query.commandName
+  const chartCmdRaw = isLive ? live.commandName : m?.query?.commandName;
+  const chartCmd = chartCmdRaw && chartCmdRaw !== 'all'
+    ? chartCmdRaw
     : rows[0]?.command || disc?.availableCommands?.[0] || '';
   const siteNames = [...new Set(rows.map(r => r.site).filter(Boolean))];
-  const duration = m?.startedAt && m?.finishedAt
-    ? `${((new Date(m.finishedAt) - new Date(m.startedAt)) / 1000).toFixed(1)} s`
-    : '—';
+  const duration = isLive
+    ? (live.startedAt
+      ? (live.finishedAt
+        ? `${((new Date(live.finishedAt) - new Date(live.startedAt)) / 1000).toFixed(1)} s`
+        : live.status === 'running' ? 'in progress…' : '—')
+      : '—')
+    : (m?.startedAt && m?.finishedAt
+      ? `${((new Date(m.finishedAt) - new Date(m.startedAt)) / 1000).toFixed(1)} s`
+      : '—');
 
-  const expected = m?.expected ?? sum.total;
-  const received = m?.received ?? sum.total;
+  const expected = isLive ? '—' : (m?.expected ?? sum.total);
+  const received = isLive ? sum.total : (m?.received ?? sum.total);
   const ok = m ? m.succeeded ?? sum.succeeded : sum.succeeded;
   const fail = m ? m.failed ?? sum.failed : sum.failed;
 
-  const statusBadge = !m
-    ? ['LOADING', 'badge-neutral']
-    : m.status === 'aborted'
-      ? ['ABORTED', 'badge-warn']
-      : fail > 0 && ok > 0
-        ? ['PARTIAL', 'badge-warn']
-        : fail > 0
-          ? ['FAILED', 'badge-fail']
-          : ['OK', 'badge-ok'];
+  const statusBadge = isLive
+    ? live.status === 'running'
+      ? ['RUNNING', 'badge-warn']
+      : live.status === 'error'
+        ? ['ERROR', 'badge-fail']
+        : live.status === 'aborted'
+          ? ['ABORTED', 'badge-warn']
+          : ['COMPLETED', 'badge-ok']
+    : !m
+      ? ['LOADING', 'badge-neutral']
+      : m.status === 'aborted'
+        ? ['ABORTED', 'badge-warn']
+        : fail > 0 && ok > 0
+          ? ['PARTIAL', 'badge-warn']
+          : fail > 0
+            ? ['FAILED', 'badge-fail']
+            : ['OK', 'badge-ok'];
 
   return (
     <div className="dash-card">
       <div className="dash-card-head">
         <div className="d-flex align-items-center gap-2 flex-wrap">
-          <button type="button" className="btn btn-outline-secondary btn-sm" onClick={closeRun} aria-label="Close run detail, return to list">
-            ✕
-          </button>
+          {!dashboard && (
+            <button type="button" className="btn btn-outline-secondary btn-sm" onClick={closeRun} aria-label="Close run detail, return to list">
+              ✕
+            </button>
+          )}
           <span className="dash-card-title">Run Detail</span>
-          <span className="font-monospace small">{runId}</span>
+          <span className="font-monospace small">{isLive ? 'live run' : storedTarget}</span>
           <span className={`badge rounded-pill ${statusBadge[1]}`}>{statusBadge[0]}</span>
         </div>
         <span className="dash-card-meta">
-          <a className="chip-link" href="/runs">Runs</a> / {runId.slice(-14)} · GET /api/results/{runId} · read-only
+          {isLive
+            ? 'live stream — progressive snapshots from the run console'
+            : <>
+              <a className="chip-link" href="/runs">Runs</a> / {storedTarget.slice(-14)}
+              {' · '}{dashboard ? 'most recent recorded run' : `GET /api/results/${storedTarget}`} · read-only
+            </>}
         </span>
       </div>
 
       <div className="px-3 pb-3">
         {error && (
           <div className="alert alert-danger" role="alert">
-            Could not load run {runId}: {error}
+            Could not load run {storedTarget}: {error}
           </div>
         )}
-        {!run && !error && <div className="text-secondary small">Loading run…</div>}
+        {!isLive && !run && !error && <div className="text-secondary small">Loading run…</div>}
 
-        {run && (
+        {(isLive || run) && (
           <>
             {/* Compact KPI card row (§7) */}
             <div className="row g-2 mb-3">
@@ -131,7 +279,7 @@ export default function RunDetail({ fallback = {} }) {
                 ['Failed', fail, 'text-danger'],
                 ['Avg CPU', sum.avgCpu != null ? `${sum.avgCpu.toFixed(1)}%` : '—'],
                 ['Avg RAM', sum.avgRamPct != null ? `${sum.avgRamPct.toFixed(1)}%` : '—'],
-                ['Avg Uptime', formatUptime(sum.avgUptimeMin)]
+                ['Avg Uptime', sum.avgUptimeSec != null ? formatDurationSeconds(sum.avgUptimeSec) : (sum.avgUptimeMin != null ? formatUptime(sum.avgUptimeMin) : '—')]
               ].map(([label, value, cls]) => (
                 <div className="col-6 col-md-3 col-xxl" key={label}>
                   <div className={`dash-card px-3 py-2 ${cls || ''}`}>
@@ -147,7 +295,9 @@ export default function RunDetail({ fallback = {} }) {
               <div className="dash-card-head">
                 <span className="dash-card-title">Results Chart</span>
                 <span className="dash-card-meta">
-                  {m?.endpoint || ''} · command: {m?.query?.commandName || 'all'}
+                  {isLive
+                    ? `live console run · command: ${chartCmd || '—'}`
+                    : `${m?.endpoint || ''} · command: ${m?.query?.commandName || 'all'}`}
                 </span>
               </div>
               <div className="px-3 pb-3">
@@ -161,7 +311,9 @@ export default function RunDetail({ fallback = {} }) {
             <div className="dash-card mb-3">
               <div className="dash-card-head">
                 <span className="dash-card-title">Results Table</span>
-                <span className="dash-card-meta">{rows.length} row(s) · frozen snapshot from results.ndjson</span>
+                <span className="dash-card-meta">
+                  {rows.length} row(s) · {isLive ? 'live — updates as the stream delivers' : 'frozen snapshot from results.ndjson'}
+                </span>
               </div>
               <div className="d-flex align-items-center gap-2 px-3 pb-2">
                 <label className="small" htmlFor="rd-table-command" style={{ color: '#6c757d' }}>Results by command</label>

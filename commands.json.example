@@ -1,5 +1,5 @@
 {
-  "_comment": "Template for commands.json (copy to commands.json and adjust). Per-command settings live under command_settings[name]: chart_type is one of \"barplot\" | \"scatter\" | \"pie\" (empty = barplot); fields maps each returned property to a data type: string | number | boolean | percentage | duration | datetime | date | time | categorical | binary. A field may instead be { \"type\": \"categorical\", \"enum\": [allowed, values] }; an optional top-level enums map ({ name: [values] }) declares the same. Unknown/empty types pass values through unchanged. \"npm run validate\" keeps explicit types when it syncs fields from captured mocks.",
+  "_comment": "Template for commands.json (copy to commands.json and adjust). Per-command settings live under command_settings[name]: chart_type is one of \"barplot\" | \"scatter\" | \"pie\" (empty = barplot) and remains the LEGACY FALLBACK. fields maps each returned property to a data type: string | number | boolean | percentage | duration | datetime | date | time | categorical | binary. A field may be a plain type string, { \"type\": ... , \"enum\": [allowed, values] }, { \"type\": ... , \"enum\": [...], \"chart_type\": ... }, or { \"chart_type\": ... } alone (type then optional/unknown — the value passes through unchanged). Per-field chart_type resolution: field.chart_type → command chart_type → \"barplot\". An optional top-level enums map declares the same enums. Unknown/empty types pass values through unchanged. duration fields are elapsed SECONDS: numbers or strings like \"2d 3h\" / \"127 Days, 3 Hours, 42 Minutes\" coerce to seconds on both backend and frontend. \"npm run validate\" keeps explicit types AND explicit per-field chart_type when it syncs fields from captured mocks.",
   "commands": [
     "get_server_stats",
     "multi_cmd_demo"
@@ -19,21 +19,47 @@
     "multi_cmd_demo": {
       "chart_type": "pie",
       "fields": {
-        "Disk Used (GB)": "number",
-        "Disk Free (GB)": "number",
-        "Disk Usage (%)": "percentage",
+        "Disk Used (GB)": {
+          "type": "number",
+          "chart_type": "barplot"
+        },
+        "Disk Free (GB)": {
+          "type": "number",
+          "chart_type": "barplot"
+        },
+        "Disk Usage (%)": {
+          "type": "percentage",
+          "chart_type": "barplot"
+        },
         "Health": {
           "type": "categorical",
           "enum": [
             "healthy",
             "degraded",
             "critical"
-          ]
+          ],
+          "chart_type": "pie"
         },
-        "Backup Enabled": "binary",
-        "Last Check": "datetime",
-        "Report Date": "date",
-        "Check Time": "time"
+        "Backup Enabled": {
+          "type": "binary",
+          "chart_type": "pie"
+        },
+        "Last Check": {
+          "type": "datetime",
+          "chart_type": "scatter"
+        },
+        "Report Date": {
+          "type": "date",
+          "chart_type": "scatter"
+        },
+        "Check Time": {
+          "type": "time",
+          "chart_type": "scatter"
+        },
+        "Uptime (s)": {
+          "type": "duration",
+          "chart_type": "barplot"
+        }
       }
     }
   },

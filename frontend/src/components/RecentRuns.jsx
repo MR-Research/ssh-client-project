@@ -5,6 +5,7 @@
 // notifies the other dashboard islands ('dashboard:refresh').
 import { useEffect, useState } from 'react';
 import { listRuns } from '../lib/api';
+import OsPie from './OsPie.jsx';
 
 const durationOf = r => {
   if (!r.startedAt || !r.finishedAt) return '—';
@@ -105,6 +106,9 @@ export default function RecentRuns() {
       </div>
 
       <div className="col-lg-5">
+        {/* Round 3: Quick Actions + Servers by OS split 50/50 (stacked <lg). */}
+        <div className="row g-3 h-100">
+          <div className="col-12 col-lg-6">
         <div className="dash-card h-100">
           <div className="dash-card-head">
             <span className="dash-card-title">Quick Actions</span>
@@ -123,6 +127,11 @@ export default function RecentRuns() {
               ↻ Refresh
             </button>
             <div className="small text-secondary">Refetches discovery and recent runs across all dashboard panels.</div>
+          </div>
+        </div>
+          </div>
+          <div className="col-12 col-lg-6">
+            <OsPie />
           </div>
         </div>
       </div>

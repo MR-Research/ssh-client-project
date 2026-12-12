@@ -15,14 +15,15 @@
     "multi_cmd_demo": {
       "chart_type": "pie",
       "fields": {
-        "Disk Used (GB)": "number",
-        "Disk Free (GB)": "number",
-        "Disk Usage (%)": "percentage",
-        "Health": { "type": "categorical", "enum": ["healthy", "degraded", "critical"] },
-        "Backup Enabled": "binary",
-        "Last Check": "datetime",
-        "Report Date": "date",
-        "Check Time": "time"
+        "Disk Used (GB)": { "type": "number", "chart_type": "barplot" },
+        "Disk Free (GB)": { "type": "number", "chart_type": "barplot" },
+        "Disk Usage (%)": { "type": "percentage", "chart_type": "barplot" },
+        "Health": { "type": "categorical", "enum": ["healthy", "degraded", "critical"], "chart_type": "pie" },
+        "Backup Enabled": { "type": "binary", "chart_type": "pie" },
+        "Last Check": { "type": "datetime", "chart_type": "scatter" },
+        "Report Date": { "type": "date", "chart_type": "scatter" },
+        "Check Time": { "type": "time", "chart_type": "scatter" },
+        "Uptime (s)": { "type": "duration", "chart_type": "barplot" }
       }
     }
   },

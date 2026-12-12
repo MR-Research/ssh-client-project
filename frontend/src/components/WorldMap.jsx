@@ -16,6 +16,9 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 export default function WorldMap({ fallback = {}, siteFilter = null, height = 360, className = '' }) {
   const elRef = useRef(null);
   const [state, setState] = useState({ loading: true, error: null, pinned: [], missing: [] });
+  // Value-key the filter so callers can pass fresh arrays per render (live
+  // runs re-dispatch constantly) without re-triggering discovery/map rebuilds.
+  const siteFilterKey = siteFilter ? siteFilter.join('|') : '';
 
   useEffect(() => {
     let alive = true;
@@ -39,7 +42,7 @@ export default function WorldMap({ fallback = {}, siteFilter = null, height = 36
       alive = false;
       window.removeEventListener('dashboard:refresh', load);
     };
-  }, [fallback, siteFilter]);
+  }, [fallback, siteFilterKey]);
 
   useEffect(() => {
     if (!elRef.current) return;
@@ -47,7 +50,9 @@ export default function WorldMap({ fallback = {}, siteFilter = null, height = 36
     let disposed = false;
     (async () => {
       const L = (await import('leaflet')).default;
-      if (disposed) return;
+      // dispose/unmount may have raced the dynamic import; never init on a
+      // stale or detached container ("Map container not found").
+      if (disposed || !elRef.current || !elRef.current.isConnected) return;
       map = L.map(elRef.current, { zoomControl: true });
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 18,
