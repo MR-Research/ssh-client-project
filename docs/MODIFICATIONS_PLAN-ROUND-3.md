@@ -177,3 +177,32 @@ The two panels must be un-glued from FleetPanels and re-placed side by side.
   verify against Leaflet pane stacking at 768px.
 - Wave-2 index.astro edits touch adjacent regions of Wave-1 output — reconcile
   before dispatching B/D.
+---
+
+## Post-review adjustments (Round-3 follow-up, verified)
+
+1. **Activity Log relocated under the KPI trio** in the console drawer: the
+   log now lives inside the col-lg-4 directly below the trio, spanning the
+   trio's full width (was a separate full-width col-12 row).
+2. **Equal frame caps**: results table and activity log share
+   `RC_FRAME_MAX_H = 240px` (`RunConsole.jsx`) — equal to each other and
+   below the largest pre-change visible size (results 300 / log 220).
+3. **Blank-space fixes**:
+   - ROOT CAUSE (both complaints): react-apexcharts v2 deep-merges its
+     PROPS over `options` and injects `chart.height = 'auto'` (prop default),
+     clobbering `options.chart.height` — every bar/scatter chart auto-sized
+     to ~586px regardless of the requested 300/280. All `<ReactApexChart>`
+     usages now pass an explicit `height` prop (ChartHost ×8, OsPie ×1);
+     run-detail section shrank 1577 → 1291px, killing the large blank band
+     at the bottom of the dashboard.
+   - `.main-col.has-bottombar` padding-bottom reduced from
+     `var(--app-bottombar-h) + 16px` to exactly `var(--app-bottombar-h)` —
+     the footer now ends flush above the bar (gap 0 measured) with no dead
+     scrollable band.
+   - Populated drawer: equal 240 caps keep both frames and the right
+     column aligned; remaining 70px is functional internal scroll, not
+     blank space.
+
+Verified: build clean; Playwright probes — chart heights [170, 300] (were
+[144, 586]), footer flush (gap 0), log under trio, frames equal 240 cap,
+zero console errors; jest 195/195.
