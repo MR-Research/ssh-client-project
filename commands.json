@@ -2,14 +2,13 @@
   "commands": ["get_server_stats", "multi_cmd_demo"],
   "command_settings": {
     "get_server_stats": {
-      "chart_type": "barplot",
       "fields": {
-        "CPU Usage (%)": "percentage",
-        "RAM Total (GB)": "number",
-        "RAM Used (GB)": "number",
-        "RAM Free (GB)": "number",
-        "RAM Usage (%)": "percentage",
-        "System Uptime": "duration"
+        "CPU Usage (%)": { "type": "percentage", "chart_type": "barplot" },
+        "RAM Total (GB)": { "type": "number", "chart_type": "barplot" },
+        "RAM Used (GB)": { "type": "number", "chart_type": "barplot" },
+        "RAM Free (GB)": { "type": "number", "chart_type": "barplot" },
+        "RAM Usage (%)": { "type": "percentage", "chart_type": "barplot" },
+        "System Uptime": { "type": "duration", "chart_type": "barplot" }
       }
     },
     "multi_cmd_demo": {
