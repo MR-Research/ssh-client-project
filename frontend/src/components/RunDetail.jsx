@@ -330,7 +330,7 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
                 </select>
               </div>
               <div className="px-3 pb-3">
-                <div className="overflow-auto" style={{ maxHeight: 340, contain: 'paint' }}>
+                <div className="overflow-auto" style={{ maxHeight: 340, contain: 'paint', overscrollBehavior: 'contain' }}>
                   <GenericResultsTable
                     rows={rows}
                     commandCharts={cc}
