@@ -551,7 +551,7 @@ export default function RunConsole() {
                   </div>
                 </div>
               </div>
-              <div className="col-12 col-lg-4">
+              <div className="col-12 col-lg-4 d-flex flex-column">
                 {/* KPI trio (counts only — schema-agnostic): the col-4 split 4+4+4 */}
                 <div className="row g-2">
                   {[
@@ -569,7 +569,7 @@ export default function RunConsole() {
                     </div>
                   ))}
                 </div>
-                  <div className="dash-card d-flex flex-column mt-2" style={{ minHeight: 0 }}>
+                  <div className="dash-card d-flex flex-column mt-2 flex-grow-1" style={{ minHeight: 0 }}>
                     <div className="dash-card-head">
                       <span className="dash-card-title" style={{ color: '#dee2e6' }}>Activity Log</span>
                       <span className="dash-card-meta">{log.length} event(s)</span>
