@@ -505,7 +505,7 @@ export default function RunConsole() {
                   <div className="px-3 pb-3">
                     {view === 'raw' ? (
                       envelopes.length ? (
-                        <div className="table-responsive" style={{ maxHeight: RC_FRAME_MAX_H, overflowY: 'auto' }}>
+                        <div className="table-responsive" style={{ maxHeight: RC_FRAME_MAX_H, overflowY: 'auto', contain: 'paint' }}>
                           <table className="table table-sm align-middle server-table" aria-label="Raw stream envelopes">
                             <thead>
                               <tr>
@@ -544,7 +544,7 @@ export default function RunConsole() {
                         <div className="p-3 text-secondary small">No raw envelopes yet — enable Raw view on a non-summarized run.</div>
                       )
                     ) : (
-                      <div style={{ maxHeight: RC_FRAME_MAX_H, overflowY: 'auto' }}>
+                      <div style={{ maxHeight: RC_FRAME_MAX_H, overflowY: 'auto', contain: 'paint' }}>
                         <GenericResultsTable rows={filtered} commandCharts={commandCharts} pinnedCommand={filters.command || null} />
                       </div>
                     )}
@@ -577,7 +577,7 @@ export default function RunConsole() {
                     <div
                       ref={logRef}
                       className="console-card flex-grow-1 p-2 mt-0"
-                      style={{ minHeight: 120, maxHeight: RC_FRAME_MAX_H, overflowY: 'auto' }}
+                      style={{ minHeight: 120, maxHeight: RC_FRAME_MAX_H, overflowY: 'auto', contain: 'paint' }}
                       role="log"
                       aria-live="polite"
                       aria-label="Run activity log"
