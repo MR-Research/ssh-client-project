@@ -11,6 +11,10 @@
     "validate": "node validate.js",
     "e2e": "playwright test",
     "frontend:install": "npm install --prefix frontend",
+    "frontend:clean": "rm -rf frontend/dist frontend/.astro",
+    "clean": "npm run frontend:clean",
+    "clean:all": "rm -rf node_modules frontend/node_modules frontend/dist frontend/.astro test-results playwright-report coverage && npm install && npm run frontend:install",
+    "rebuild": "npm run frontend:clean && npm run frontend:build",
     "frontend:dev": "npm --prefix frontend run dev",
     "frontend:build": "npm --prefix frontend run build",
     "frontend": "npm --prefix frontend run build && npm --prefix frontend run start"
