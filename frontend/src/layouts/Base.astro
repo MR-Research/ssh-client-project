@@ -261,7 +261,7 @@ const sidebarInner = (mobile = false) => `
         .bottombar { left: 220px; transition: left .2s ease; }
         .app-shell.sb-collapsed .bottombar { left: 64px; }
       }
-      .main-col.has-bottombar { padding-bottom: calc(var(--app-bottombar-h) + 16px); }
+      .main-col.has-bottombar { padding-bottom: var(--app-bottombar-h); }
 
       /* Strip — the always-visible control row (Start/Stop, scope, command,
          status dot, counters, chevron). */

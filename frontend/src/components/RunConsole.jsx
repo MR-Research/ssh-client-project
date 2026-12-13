@@ -41,6 +41,11 @@ import { coerceResult, fieldsFor } from '../lib/schema';
 import GenericResultsTable from './GenericResultsTable';
 
 const toTime = t => new Date(t).toLocaleTimeString('en-GB', { hour12: false });
+// Equal max height for the results-table frame and the activity-log frame
+// (Round-4 item 2): equal to each other and below the largest size the
+// expanding drawer showed before (results 300 / log 220).
+const RC_FRAME_MAX_H = 240;
+
 const uniq = a => [...new Set(a.filter(Boolean))];
 const normPlatform = p => {
   const x = String(p || '').toLowerCase();
@@ -500,7 +505,7 @@ export default function RunConsole() {
                   <div className="px-3 pb-3">
                     {view === 'raw' ? (
                       envelopes.length ? (
-                        <div className="table-responsive" style={{ maxHeight: 300, overflowY: 'auto' }}>
+                        <div className="table-responsive" style={{ maxHeight: RC_FRAME_MAX_H, overflowY: 'auto' }}>
                           <table className="table table-sm align-middle server-table" aria-label="Raw stream envelopes">
                             <thead>
                               <tr>
@@ -539,7 +544,7 @@ export default function RunConsole() {
                         <div className="p-3 text-secondary small">No raw envelopes yet — enable Raw view on a non-summarized run.</div>
                       )
                     ) : (
-                      <div style={{ maxHeight: 300, overflowY: 'auto' }}>
+                      <div style={{ maxHeight: RC_FRAME_MAX_H, overflowY: 'auto' }}>
                         <GenericResultsTable rows={filtered} commandCharts={commandCharts} pinnedCommand={filters.command || null} />
                       </div>
                     )}
@@ -564,30 +569,28 @@ export default function RunConsole() {
                     </div>
                   ))}
                 </div>
-              </div>
-              <div className="col-12">
-                <div className="dash-card d-flex flex-column" style={{ minHeight: 0 }}>
-                  <div className="dash-card-head">
-                    <span className="dash-card-title" style={{ color: '#dee2e6' }}>Activity Log</span>
-                    <span className="dash-card-meta">{log.length} event(s)</span>
+                  <div className="dash-card d-flex flex-column mt-2" style={{ minHeight: 0 }}>
+                    <div className="dash-card-head">
+                      <span className="dash-card-title" style={{ color: '#dee2e6' }}>Activity Log</span>
+                      <span className="dash-card-meta">{log.length} event(s)</span>
+                    </div>
+                    <div
+                      ref={logRef}
+                      className="console-card flex-grow-1 p-2 mt-0"
+                      style={{ minHeight: 120, maxHeight: RC_FRAME_MAX_H, overflowY: 'auto' }}
+                      role="log"
+                      aria-live="polite"
+                      aria-label="Run activity log"
+                    >
+                      {log.length === 0 && <div className="log-line dim">— waiting for activity: start a run —</div>}
+                      {log.map((l, i) => (
+                        <div key={i} className={`log-line ${l.kind}${i === log.length - 1 ? ' recent' : ''}`}>
+                          {toTime(l.ts)} {l.text}
+                        </div>
+                      ))}
+                      <span className="console-cursor" aria-hidden="true">▊</span>
+                    </div>
                   </div>
-                  <div
-                    ref={logRef}
-                    className="console-card flex-grow-1 p-2 mt-0"
-                    style={{ minHeight: 120, maxHeight: 220, overflowY: 'auto' }}
-                    role="log"
-                    aria-live="polite"
-                    aria-label="Run activity log"
-                  >
-                    {log.length === 0 && <div className="log-line dim">— waiting for activity: start a run —</div>}
-                    {log.map((l, i) => (
-                      <div key={i} className={`log-line ${l.kind}${i === log.length - 1 ? ' recent' : ''}`}>
-                        {toTime(l.ts)} {l.text}
-                      </div>
-                    ))}
-                    <span className="console-cursor" aria-hidden="true">▊</span>
-                  </div>
-                </div>
               </div>
             </div>
           </div>

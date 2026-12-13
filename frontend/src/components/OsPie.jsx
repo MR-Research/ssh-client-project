@@ -76,6 +76,7 @@ export default function OsPie() {
         {osEntries.length ? (
           <>
             <ReactApexChart
+              height={170}
               key={`os-pie:${osTotal}:${fromField}`}
               type="pie"
               options={{

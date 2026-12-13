@@ -195,6 +195,7 @@ export default function ChartHost({
     const unitPlural = { s: 'seconds', min: 'minutes', hr: 'hours', day: 'days', yr: 'years' }[unit];
     chart = (
       <ReactApexChart
+              height={height}
         key={`durbar:${resolved}:${field}:${commandName}`}
         type="bar"
         options={{
@@ -232,6 +233,7 @@ export default function ChartHost({
       .filter(Boolean);
     chart = (
       <ReactApexChart
+              height={height}
         key={`timeaxis:${resolved}:${field}:${commandName}`}
         type="scatter"
         options={{
@@ -264,6 +266,7 @@ export default function ChartHost({
     const flagged = [...cats.map(() => 0), ...odd.map(x => x[1])];
     chart = (
       <ReactApexChart
+              height={height}
         key={`categorical:${resolved}:${field}:${commandName}`}
         type="bar"
         options={{
@@ -310,6 +313,7 @@ export default function ChartHost({
     const entries = [...cats, ...odd];
     chart = (
       <ReactApexChart
+              height={height}
         key={`catpie:${resolved}:${field}:${commandName}`}
         type="donut"
         options={{
@@ -345,6 +349,7 @@ export default function ChartHost({
     const seriesData = [t, f, ...(other > 0 ? [other] : [])];
     chart = (
       <ReactApexChart
+              height={height}
         key={`binary:${resolved}:${field}:${commandName}`}
         type="donut"
         options={{
@@ -377,6 +382,7 @@ export default function ChartHost({
     const isPct = selType === 'percentage';
     chart = (
       <ReactApexChart
+              height={height}
         key={`barplot:${resolved}:${field}:${commandName}`}
         type="bar"
         options={{
@@ -402,6 +408,7 @@ export default function ChartHost({
   } else if (renderer === 'scatter') {
     chart = (
       <ReactApexChart
+              height={height}
         key={`scatter:${resolved}:${field}:${commandName}`}
         type="scatter"
         options={{
@@ -436,6 +443,7 @@ export default function ChartHost({
     const useShares = total > 0;
     chart = (
       <ReactApexChart
+              height={height}
         key={`pie:${resolved}:${field}:${commandName}`}
         type="donut"
         options={{
