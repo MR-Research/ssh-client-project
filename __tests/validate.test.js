@@ -30,28 +30,55 @@ describe('updateCommandsConfig', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  test('creates command entry with empty chart_type and inferred field types', () => {
+  test('creates object-form entries with inferred types and explicit chart_type (R4-a)', () => {
     fs.writeFileSync(cfgPath, JSON.stringify({ commands: [], command_settings: {} }), 'utf8');
     const out = validate.updateCommandsConfig('new_cmd', {
       'CPU Usage (%)': '12 %', 'RAM Total (GB)': 8, Flag: true
     }, cfgPath);
     expect(out.commands).toContain('new_cmd');
     const cs = out.command_settings.new_cmd;
-    expect(cs.chart_type).toBe(''); // empty default
-    expect(cs.fields).toEqual({ 'CPU Usage (%)': 'string', 'RAM Total (GB)': 'number', Flag: 'boolean' });
+    expect(cs).not.toHaveProperty('chart_type'); // R4-a: no command-level key
+    expect(cs.fields).toEqual({
+      'CPU Usage (%)': { type: 'string', chart_type: 'barplot' },
+      'RAM Total (GB)': { type: 'number', chart_type: 'barplot' },
+      Flag: { type: 'boolean', chart_type: 'barplot' }
+    });
   });
 
-  test('preserves user-set chart_type and explicit field types; fills empty ones', () => {
+  test('migrates legacy command-level chart_type into fields and deletes the key (R4-a)', () => {
     fs.writeFileSync(cfgPath, JSON.stringify({
       commands: ['c'],
       command_settings: { c: { chart_type: 'pie', fields: { A: 'number', B: '' } } }
     }), 'utf8');
     const out = validate.updateCommandsConfig('c', { A: '1', B: 'x', New: 2 }, cfgPath);
     const cs = out.command_settings.c;
-    expect(cs.chart_type).toBe('pie');        // user value kept
-    expect(cs.fields.A).toBe('number');        // explicit type kept (not re-inferred)
-    expect(cs.fields.B).toBe('string');        // empty filled from output
-    expect(cs.fields.New).toBe('number');      // new field added
+    expect(cs).not.toHaveProperty('chart_type'); // migrated + deleted
+    expect(cs.fields.A).toEqual({ type: 'number', chart_type: 'pie' });  // string upgraded with migration value
+    expect(cs.fields.B).toEqual({ type: 'string', chart_type: 'pie' });  // empty filled from output
+    expect(cs.fields.New).toEqual({ type: 'number', chart_type: 'pie' }); // new field inherits migration value
+  });
+
+  test('preserves user-set chart_type and explicit field types; fills empty ones', () => {
+    fs.writeFileSync(cfgPath, JSON.stringify({
+      commands: ['c'],
+      command_settings: { c: { fields: { A: 'number', B: '', C: { type: 'categorical', enum: ['a'], chart_type: 'pie', hidden: true, grouping_var: 'site' } } } }
+    }), 'utf8');
+    const out = validate.updateCommandsConfig('c', { A: '1', B: 'x', C: 'a', New: 2 }, cfgPath);
+    const cs = out.command_settings.c;
+    expect(cs.fields.A).toBe('number');        // explicit user string kept (silent barplot default at resolution)
+    expect(cs.fields.B).toEqual({ type: 'string', chart_type: 'barplot' }); // empty filled, object-form
+    expect(cs.fields.C).toEqual({ type: 'categorical', enum: ['a'], chart_type: 'pie', hidden: true, grouping_var: 'site' }); // user keys verbatim
+    expect(cs.fields.New).toEqual({ type: 'number', chart_type: 'barplot' });
+  });
+
+  test('invalid legacy command-level chart_type is removed without migrating', () => {
+    fs.writeFileSync(cfgPath, JSON.stringify({
+      commands: ['c'],
+      command_settings: { c: { chart_type: 'donut', fields: { A: 'number' } } }
+    }), 'utf8');
+    const out = validate.updateCommandsConfig('c', { A: '1' }, cfgPath);
+    expect(out.command_settings.c).not.toHaveProperty('chart_type');
+    expect(out.command_settings.c.fields.A).toBe('number'); // untouched user string
   });
 
   test('does not drop fields absent from the latest output', () => {
@@ -59,13 +86,14 @@ describe('updateCommandsConfig', () => {
       commands: ['c'], command_settings: { c: { fields: { Old: 'string' } } }
     }), 'utf8');
     const out = validate.updateCommandsConfig('c', { Fresh: 'y' }, cfgPath);
-    expect(out.command_settings.c.fields).toEqual({ Old: 'string', Fresh: 'string' });
+    // 'Old' (user string) untouched; 'Fresh' (new) is object-form per R4-a
+    expect(out.command_settings.c.fields).toEqual({ Old: 'string', Fresh: { type: 'string', chart_type: 'barplot' } });
   });
 
   test('handles missing/corrupt config file gracefully', () => {
     const out = validate.updateCommandsConfig('solo', { X: 1 }, cfgPath); // file absent
     expect(out.commands).toEqual(['solo']);
-    expect(JSON.parse(fs.readFileSync(cfgPath, 'utf8')).command_settings.solo.fields.X).toBe('number');
+    expect(JSON.parse(fs.readFileSync(cfgPath, 'utf8')).command_settings.solo.fields.X).toEqual({ type: 'number', chart_type: 'barplot' });
   });
 });
 

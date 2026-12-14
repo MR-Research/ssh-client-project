@@ -159,23 +159,31 @@ function inferFieldType(value) {
 }
 
 /**
- * Register/update a command in commands.json with its rendering contract:
+ * Register/update a command in commands.json with its rendering contract (R4-a):
  *  - the name is added to the `commands` array (if missing)
- *  - command_settings[name].chart_type defaults to '' (empty) when unset —
- *    an existing user-chosen value ('barplot'|'scatter'|'pie') is preserved
+ *  - R4-a: command_settings[name].chart_type no longer exists. A LEGACY
+ *    command-level value (valid enum member) is MIGRATED into every field
+ *    entry that lacks its own chart_type, the key is deleted, and a warning
+ *    is logged once per command. Invalid legacy values warn + delete without
+ *    migrating (fields take the silent 'barplot' resolution default).
  *  - command_settings[name].fields maps every captured result property to its
  *    inferred data type; empty ('') or missing types are filled in, existing
- *    non-empty types are treated as user-set and preserved. For object-form
- *    entries an explicit per-field chart_type (and enum) is always preserved —
- *    only an empty/missing `type` inside such an entry gets filled. Fields
- *    absent from the latest output are kept (other platform mocks may still
- *    produce them).
+ *    non-empty types are treated as user-set and preserved. Object-form
+ *    entries keep their explicit chart_type/enum/hidden/grouping_* verbatim;
+ *    only an empty/missing `type` (and a missing `chart_type`) inside such an
+ *    entry gets filled. NEW entries validate writes are object-form
+ *    { type, chart_type } — self-sufficient under R4-a. String shorthand
+ *    entries survive untouched unless a migration value upgrades them to
+ *    { type, chart_type }. Fields absent from the latest output are kept
+ *    (other platform mocks may still produce them).
  *
  * @param {string} name - command name
  * @param {object} jsonResponse - captured result object (mock json_response)
  * @param {string} [configPath=COMMANDS_JSON_PATH] - commands.json path (testable)
  * @returns {object} the updated config
  */
+const R4A_SUPPORTED_CHART_TYPES = ['barplot', 'scatter', 'pie', 'calendar'];
+
 function updateCommandsConfig(name, jsonResponse, configPath) {
   const target = configPath || COMMANDS_JSON_PATH;
   let config = {};
@@ -191,22 +199,46 @@ function updateCommandsConfig(name, jsonResponse, configPath) {
   const settings = config.command_settings[name];
   const cs = (settings && typeof settings === 'object') ? settings : {};
 
-  // chart_type: empty default; never overwrite a user-chosen value
-  if (cs.chart_type === undefined) cs.chart_type = '';
+  // R4-a migration: legacy command-level chart_type → per-field, key deleted.
+  let migration = null;
+  if (cs.chart_type !== undefined) {
+    if (R4A_SUPPORTED_CHART_TYPES.includes(cs.chart_type)) {
+      migration = cs.chart_type;
+      console.warn(`updateCommandsConfig: migrated command_settings.${name}.chart_type='${migration}' into field entries; key removed — declare chart_type per field from now on (R4-a).`);
+    } else {
+      console.warn(`updateCommandsConfig: command_settings.${name}.chart_type='${cs.chart_type}' is invalid (R4-a) — removed; fields resolve to 'barplot'.`);
+    }
+    delete cs.chart_type;
+  }
 
-  // fields: merge inferred types; fill empty/missing; preserve explicit types
-  // (and, for object-form entries, an explicit per-field chart_type — the entry
-  // is only ever replaced when it is absent or '', so chart_type/enum on a
-  // surviving object entry are kept verbatim; a chart_type-only entry whose
-  // type is still empty gets its type filled in place instead).
+  // fields: merge inferred types; fill empty/missing; preserve explicit keys
   const fields = (cs.fields && typeof cs.fields === 'object') ? cs.fields : {};
-  if (jsonResponse && typeof jsonResponse === 'object' && !Array.isArray(jsonResponse)) {
-    for (const [fieldName, value] of Object.entries(jsonResponse)) {
-      if (!Object.prototype.hasOwnProperty.call(fields, fieldName) || fields[fieldName] === '') {
-        fields[fieldName] = inferFieldType(value);
-      } else if (fields[fieldName] && typeof fields[fieldName] === 'object' && !fields[fieldName].type) {
-        fields[fieldName].type = inferFieldType(value);
+  const captured = jsonResponse && typeof jsonResponse === 'object' && !Array.isArray(jsonResponse) ? jsonResponse : null;
+
+  // 1. migrate existing string shorthand entries when a legacy value applies
+  if (migration) {
+    for (const [fieldName, entry] of Object.entries(fields)) {
+      if (typeof entry === 'string' && entry) {
+        fields[fieldName] = { type: entry, chart_type: migration };
       }
+    }
+  }
+
+  if (captured) {
+    for (const [fieldName, value] of Object.entries(captured)) {
+      const entry = fields[fieldName];
+      if (entry === undefined || entry === '') {
+        // NEW entry: object-form, self-sufficient under R4-a
+        fields[fieldName] = { type: inferFieldType(value), chart_type: migration || 'barplot' };
+      } else if (typeof entry === 'object' && entry !== null) {
+        if (!entry.type) entry.type = inferFieldType(value);
+        if (!entry.chart_type) entry.chart_type = migration || 'barplot';
+        // enum/hidden/grouping_var/grouping_agg on surviving object entries are
+        // never touched (R4-a preserves user keys verbatim; auto-generated
+        // fields are never hidden).
+      }
+      // non-empty user strings without a migration value stay as-is — the
+      // silent 'barplot' resolution default covers them (no churn).
     }
   }
   cs.fields = fields;
