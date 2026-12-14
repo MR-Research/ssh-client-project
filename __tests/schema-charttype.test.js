@@ -418,9 +418,13 @@ describe('validate.js — updateCommandsConfig preserves explicit per-field char
     const cs = out.command_settings.c;
     expect(cs.fields.A).toEqual({ type: 'number', chart_type: 'scatter' }); // type filled, chart kept
     expect(cs.fields.B).toEqual({ type: 'number', chart_type: 'scatter', enum: ['x'] }); // untouched
-    expect(cs.fields.C).toBe('number');   // explicit string type untouched
-    expect(cs.fields.D).toBe('number');   // empty string → inferred, no chart_type invented
-    expect(cs.fields.E).toBe('boolean');  // new field → plain inferred type
+    // Legacy command-level 'barplot' migrates: legitimate strings upgrade to
+    // object form with the migrated chart_type; empties/new fields are
+    // object-form too (R4-a: validate's output is self-sufficient).
+    expect(cs.fields).not.toHaveProperty('chart_type'); // migrated key deleted
+    expect(cs.fields.C).toEqual({ type: 'number', chart_type: 'barplot' });
+    expect(cs.fields.D).toEqual({ type: 'number', chart_type: 'barplot' });
+    expect(cs.fields.E).toEqual({ type: 'boolean', chart_type: 'barplot' });
   });
 
   test('persisted file content matches the in-memory merge result', () => {

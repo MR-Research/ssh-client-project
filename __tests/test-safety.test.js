@@ -82,3 +82,38 @@ describe('runtime override plumbing', () => {
     expect(pkg.scripts['mock:test']).toContain('SERVERS_FILE=servers.test.json');
   });
 });
+
+/**
+ * Static host scan across ALL jest suites: every IPv4 literal any test file
+ * carries must be on the sanctioned allow-list (10.0.0.x test lab, 127.0.0.0/8
+ * loopback, or localhost). This keeps new test fixtures (Round-4 /run,
+ * selection, decode, results suites) from drifting toward real fleet hosts.
+ * test-safety.test.js itself is exempt — it embeds the violating hosts as
+ * negative test literals.
+ */
+describe('test fixture host allow-list (static scan of __tests/)', () => {
+  const ALLOWED = /^(10\.0\.0\.\d{1,3}|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|localhost)$/;
+  const IP_LITERALS = /\b(\d{1,3}(?:\.\d{1,3}){3})\b/g;
+
+  test('every IPv4 literal in every jest suite is sanctioned', () => {
+    const testDir = path.join(ROOT, '__tests');
+    const files = fs.readdirSync(testDir).filter(f =>
+      f.endsWith('.test.js') && f !== 'test-safety.test.js'
+    );
+    expect(files.length).toBeGreaterThan(0);
+    const violations = [];
+    for (const f of files) {
+      const src = fs.readFileSync(path.join(testDir, f), 'utf8');
+      for (const m of src.matchAll(IP_LITERALS)) {
+        if (!ALLOWED.test(m[1])) violations.push(`${f}: ${m[1]}`);
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  test('the allow-list itself rejects real-fleet and private-LAN hosts', () => {
+    const ALLOWED = /^(10\.0\.0\.\d{1,3}|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|localhost)$/;
+    ['10.0.0.40', '127.0.0.1', 'localhost'].forEach(h => expect(ALLOWED.test(h)).toBe(true));
+    ['11.18.20.122', '192.168.1.10', '10.1.0.40', '10.7.7.1'].forEach(h => expect(ALLOWED.test(h)).toBe(false));
+  });
+});

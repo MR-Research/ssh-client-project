@@ -72,6 +72,9 @@ const serversConfigPath = process.env.SERVERS_FILE
 let allServers = [];
 let totalSites = 0;
 let siteIndexMap = {};
+// R4-b: known sites in config order — {id, name, index} (index powers the
+// legacy numeric site-index alias accepted by /run sites=).
+let siteList = [];
 
 // Load command configuration from JSON file
 const commandsConfigPath = path.join(__dirname, 'commands.json');
@@ -171,6 +174,7 @@ let configObj = serversConfig;
 
 if (configObj && configObj.sites && Array.isArray(configObj.sites)) {
   totalSites = configObj.sites.length;
+  siteList = configObj.sites.map((site, siteIdx) => ({ id: site.site.id, name: site.site.name || '', index: siteIdx }));
   configObj.sites.forEach((site, siteIdx) => {
     if (site.servers && Array.isArray(site.servers)) {
       site.servers.forEach(server => {
@@ -201,6 +205,8 @@ if (configObj && configObj.sites && Array.isArray(configObj.sites)) {
 const scriptLib = require('./lib/scripts');
 const results = require('./lib/results');
 const schemaLib = require('./lib/schema');
+const selectionLib = require('./lib/selection');
+const decodeLib = require('./lib/decode');
 command_list = scriptLib.buildCommandList(commandsConfig);
 
 /**
@@ -232,9 +238,15 @@ function resolveMockResult(server, command) {
  * Mutates the response object.
  */
 function finalizeOutput(response, output, stderr, exitCode) {
+  // Item 1 (Round 4): strip a BOM character before JSON.parse — a BOM-prefixed
+  // payload would otherwise fail to parse. (decodeSshBytes already strips the
+  // BOM byte sequence on the real-SSH path; this keeps the mock path, which
+  // feeds plain strings, equally safe.)
+  const outText = decodeLib.stripBom(typeof output === 'string' ? output : '');
+  const errText = decodeLib.stripBom(typeof stderr === 'string' ? stderr : '').trim();
   let parsed = null;
-  if (output.trim()) {
-    try { parsed = JSON.parse(output); } catch (e) { parsed = null; }
+  if (outText.trim()) {
+    try { parsed = JSON.parse(outText); } catch (e) { parsed = null; }
   }
   if (parsed !== null) {
     response.json_response = parsed;
@@ -242,9 +254,9 @@ function finalizeOutput(response, output, stderr, exitCode) {
   } else {
     response._ssh_status = false;
     response.json_response = null;
-    if (stderr.trim()) {
-      response._ssh_error = stderr.trim();
-    } else if (output.trim()) {
+    if (errText) {
+      response._ssh_error = errText;
+    } else if (outText.trim()) {
       response._ssh_error = 'Output is not valid JSON';
     } else {
       response._ssh_error = 'No output received';
@@ -461,19 +473,29 @@ function connectAndExecute(server, command, writeNDJSON, commandName, commandLis
               return;
             }
 
-            let output = '';
-            let stderr = '';
+            // Item 1 (Round 4): accumulate the raw bytes of BOTH streams, then
+            // decode exactly once on close. The old per-chunk string-concat
+            // capture (toString per chunk) mangled multibyte UTF-8 sequences
+            // split across chunk boundaries. Note: in ssh2, stderr is a
+            // ClientStderr STREAM (subscribe on stream.stderr — the stream has
+            // no 'stderr' event), never a dead listener.
+            const stdoutChunks = [];
+            const stderrChunks = [];
 
             stream.on('data', (data) => {
-              output += data.toString();
+              stdoutChunks.push(Buffer.isBuffer(data) ? data : Buffer.from(data));
             });
 
-            stream.on('stderr', (data) => {
-              stderr += data.toString();
+            stream.stderr.on('data', (data) => {
+              stderrChunks.push(Buffer.isBuffer(data) ? data : Buffer.from(data));
             });
 
-            // Feature 5: deterministic error capture in stream close handler
+            // Feature 5: deterministic error capture in stream close handler.
+            // Same _ssh_error behavior as before: stderr text feeds _ssh_error
+            // when stdout is not valid JSON.
             stream.on('close', (code, signal) => {
+              const output = decodeLib.decodeSshBytes(Buffer.concat(stdoutChunks));
+              const stderr = decodeLib.decodeSshBytes(Buffer.concat(stderrChunks));
               finalizeOutput(response, output, stderr, code);
               settle();
             });
@@ -546,8 +568,10 @@ app.get('/', (req, res) => {
   });
   // C1: real per-server platform + site + authorized commands (flat availableServers
   // above stays unchanged for back-compat; frontend falls back to it when absent).
+  // R4-b: additive siteId per server (the run-selection picker groups by it).
   const availableServersDetailed = allServers.map(s => ({
     name: s.name || '',
+    siteId: s.siteId,
     site: s.siteName || '',
     platform: s.platform || '',
     allowedCommands: serverCommands[s.name] || []
@@ -581,7 +605,7 @@ app.get('/sites', (req, res) => {
 
   if (pending === 0) { res.end(); return; }
 
-  res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
+  res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
   const summarize = req.query.summarize === 'true';
   const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, pending) : createNDJSONWriter(res), pending);
 
@@ -632,7 +656,7 @@ app.get('/sites/site/:id', (req, res) => {
 
       if (cmds.length === 0) { res.end(); return; }
 
-      res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
+      res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
       const summarize = req.query.summarize === 'true';
       const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, cmds.length) : createNDJSONWriter(res), cmds.length);
       let completed = 0;
@@ -678,7 +702,7 @@ app.get('/sites/site/:id', (req, res) => {
 
     if (cmds.length === 0) { res.end(); return; }
 
-    res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
+    res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
     const summarize = req.query.summarize === 'true';
     const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, cmds.length) : createNDJSONWriter(res), cmds.length);
     let completed = 0;
@@ -746,7 +770,7 @@ app.get('/sites/site/:id/servers', (req, res) => {
 
       if (pending === 0) { res.end(); return; }
 
-      res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
+      res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
       const summarize = req.query.summarize === 'true';
       const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, pending) : createNDJSONWriter(res), pending);
 
@@ -800,7 +824,7 @@ app.get('/sites/site/:id/servers', (req, res) => {
 
     if (pending === 0) { res.end(); return; }
 
-    res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
+    res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
     const summarize = req.query.summarize === 'true';
     const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, pending) : createNDJSONWriter(res), pending);
 
@@ -857,7 +881,7 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
 
         if (cmds.length === 0) { res.end(); return; }
 
-        res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
+        res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
         const summarize = req.query.summarize === 'true';
         const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, cmds.length) : createNDJSONWriter(res), cmds.length);
         let completed = 0;
@@ -905,7 +929,7 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
 
     if (cmds.length === 0) { res.end(); return; }
 
-    res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
+    res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
     const summarize = req.query.summarize === 'true';
     const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, cmds.length) : createNDJSONWriter(res), cmds.length);
     let completed = 0;
@@ -939,6 +963,144 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
 
   res.status(404).json({ success: false, message: 'Server not found in specified site' });
 });
+
+// ── Run selection (Round 4, contract R4-b) ────────────────────────────────
+// GET /run (primary) + POST /run (JSON body alias, express.json limited to
+// 32kb — scoped to this route only). Both share runHandler.
+//
+// Params: commands= (CSV), sites= (site ids; numeric index tolerated as a
+// legacy alias), servers= (name, or 'siteId/name' when ambiguous), summarize=
+// (bool), deprecated commandName= alias. Empty facet = all.
+//
+// Failures: 400 {success:false, reason:'selection.<code>', message, details?}
+//   codes: too_large | mutually_exclusive | invalid_server_spec |
+//          command_conflict | unknown_site | unknown_server | unknown_command |
+//          ambiguous_server | site_has_no_servers | no_commands_configured
+//   (contrast: the legacy /sites* routes 500 on a bad commandName)
+//
+// Success: 200 chunked NDJSON — one envelope per planned (server, command)
+// pair in server-major order; a pair whose command is not allowed on the
+// server emits a skip envelope (_skipped:true, _skip_reason:'not_allowed')
+// with NO SSH attempt. expected = pairs.length, so the received===expected
+// run-recording invariant holds (skips count in `failed` for KPI compat and
+// additionally in the manifest's `skipped`/`skippedPairs`).
+
+function failSelection(res, code, message, details) {
+  const body = { success: false, reason: `selection.${code}`, message };
+  if (details !== undefined) body.details = details;
+  return res.status(400).json(body);
+}
+
+function runHandler(req, res) {
+  if (!requireJsonFormat(req, res)) return;
+
+  // GET is the primary surface; POST takes the same params from a JSON body
+  // (body wins per-facet when present) as a URL-length escape hatch.
+  const useBody = req.method === 'POST' && req.body && typeof req.body === 'object';
+  const param = (k) => (useBody && req.body[k] !== undefined ? req.body[k] : req.query[k]);
+
+  // URL-length guard (frozen: maxParamBytes) — GET query strings only.
+  const urlBytes = Buffer.byteLength(req.originalUrl || req.url || '', 'utf8');
+  if (urlBytes > selectionLib.SELECTION_LIMITS.maxParamBytes) {
+    return failSelection(res, 'too_large',
+      `Request URL is ${urlBytes} bytes, over the ${selectionLib.SELECTION_LIMITS.maxParamBytes}-byte limit — use POST /run`);
+  }
+
+  // Facet parse (CSV string or array; trim, drop empties, dedupe).
+  const sel = { commands: [], sites: [], servers: [] };
+  for (const facet of ['commands', 'sites', 'servers']) {
+    const parsed = selectionLib.parseList(param(facet));
+    if (!parsed.ok) {
+      // Malformed facet value (e.g. a JSON array with non-scalar entries).
+      // Mapped into the frozen invalid_server_spec family with the facet named.
+      return failSelection(res, 'invalid_server_spec',
+        `Malformed '${facet}' selection value (expected CSV string or string array)`,
+        { facet });
+    }
+    sel[facet] = parsed.value;
+  }
+
+  // Deprecated single-command alias (legacy /sites* commandName).
+  const rawCommandName = param('commandName');
+  if (rawCommandName !== undefined) {
+    if (typeof rawCommandName !== 'string' || rawCommandName === '') {
+      return failSelection(res, 'command_conflict', "commandName alias must be a single command name or 'all'");
+    }
+    sel.commandName = rawCommandName;
+  }
+
+  const summarizeRaw = param('summarize');
+  const summarize = summarizeRaw === 'true' || summarizeRaw === true;
+
+  const syntax = selectionLib.validateSelectionSyntax(sel);
+  if (!syntax.ok) {
+    return failSelection(res, syntax.code, syntax.message, syntax.details);
+  }
+
+  // Legacy alias: numeric sites= values are site INDEXes (0-based) when no
+  // site carries that literal id (an id matching literally always wins).
+  const siteById = new Map(siteList.map(s => [String(s.id), s]));
+  const aliasSites = sel.sites.map(id => {
+    if (siteById.has(id)) return id;
+    const idx = /^\d+$/.test(id) ? parseInt(id, 10) : NaN;
+    if (Number.isInteger(idx) && idx >= 0 && idx < siteList.length) {
+      return String(siteList[idx].id);
+    }
+    return id;
+  });
+
+  const plan = selectionLib.planSelection(
+    { ...sel, sites: aliasSites },
+    {
+      knownSites: siteList.map(s => ({ id: s.id, name: s.name })),
+      knownCommands: scriptLib.listCommandNames(command_list),
+      servers: allServers,
+      isAllowed: (sc, cmd) => scriptLib.validateCommandAccess(cmd, sc._hierarchy, commandsConfig).allowed
+    }
+  );
+  if (!plan.ok) {
+    return failSelection(res, plan.code, plan.message, plan.details);
+  }
+
+  res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
+  const tracker = results.trackRun(req, res,
+    summarize ? createSummarizeWriter(res, summarizeWindowMs, plan.expected) : createNDJSONWriter(res),
+    plan.expected,
+    {
+      selection: { sites: sel.sites, servers: sel.servers, commands: plan.commands, commandsAreExplicit: plan.commandsAreExplicit },
+      commandNames: plan.commands,
+      commandName: plan.commands.length === 1 ? plan.commands[0] : 'all'
+    }
+  );
+
+  if (plan.expected === 0) { res.end(); return; }
+
+  let pending = plan.expected;
+  const entryByName = new Map(command_list.map(e => [e.name, e]));
+
+  // Stream pairs in plan order (server-major). Allowed pairs run one envelope
+  // per pair (commandName = the pair's command, commandList = [that command]);
+  // skipped pairs emit a skip envelope and bump the tracker's skipped counter.
+  for (const pair of plan.pairs) {
+    if (pair.allowed) {
+      connectAndExecute(pair.server, entryByName.get(pair.command), tracker, pair.command, [pair.command]).then(() => {
+        pending--;
+        if (pending <= 0) res.end();
+      });
+    } else {
+      tracker(selectionLib.envelopeForSkip(pair.server, pair.command, { command_list: [pair.command], commandName: pair.command }));
+      const sk = plan.skipped.find(s => s.server === pair.server.name && s.command === pair.command);
+      if (sk) tracker.addSkipped(sk);
+      pending--;
+      if (pending <= 0) res.end();
+    }
+  }
+}
+
+// GET /run + POST /run alias (an oversized POST body trips the express.json
+// 32kb limit and is rejected by Express before runHandler runs).
+app.get('/run', runHandler);
+app.post('/run', express.json({ limit: '32kb' }), runHandler);
 
 // ── Past runs (read-only) ──────────────────────────────────────────────
 // Exempt from requireJsonFormat (consistent with the root endpoint): these are
@@ -992,4 +1154,4 @@ function parseNDJSONWire(raw) {
 
 if (require.main === module) startServer();
 
-module.exports = { app, startServer, loadScripts: () => {}, getCommandList, connectAndExecute, createNDJSONWriter, createSummarizeWriter, requireJsonFormat, commandsConfig, summarizeWindowMs, getState: () => ({ allServers, totalSites, command_list, convertToJson, queueLength, serverQueueLength, mockMode, summarizeWindowMs, activeConnections: activeClients.size }), MOCK_ERROR_RE, parseNDJSONWire, getMockErrors: () => mockErrors, getMockSuccessKeys: () => Object.keys(mockSuccessRaw), results };
+module.exports = { app, startServer, loadScripts: () => {}, getCommandList, connectAndExecute, createNDJSONWriter, createSummarizeWriter, requireJsonFormat, commandsConfig, summarizeWindowMs, getState: () => ({ allServers, totalSites, siteList, command_list, convertToJson, queueLength, serverQueueLength, mockMode, summarizeWindowMs, activeConnections: activeClients.size }), MOCK_ERROR_RE, parseNDJSONWire, getMockErrors: () => mockErrors, getMockSuccessKeys: () => Object.keys(mockSuccessRaw), results, runHandler, decodeSshBytes: decodeLib.decodeSshBytes, stripBom: decodeLib.stripBom, finalizeOutput };

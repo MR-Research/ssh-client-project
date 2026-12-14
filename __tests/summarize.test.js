@@ -105,11 +105,11 @@ describe('createSummarizeWriter (unit)', () => {
   test('grouping structure: command → platform → host → {site, _ssh_status, _ssh_error, json_response: {metric: value}}', () => {
     const res = makeRes();
     const writer = serverMod.createSummarizeWriter(res, 100, 1);
-    writer(mkResult('WINX', '192.168.0.5', 'windows'));
+    writer(mkResult('WINX', '10.0.0.30', 'windows'));
     jest.advanceTimersByTime(100);
     const agg = JSON.parse(res.writes[0]);
     expect(Object.keys(agg)).toEqual(['get_server_stats']);
-    expect(agg.get_server_stats.windows['192.168.0.5']).toEqual({
+    expect(agg.get_server_stats.windows['10.0.0.30']).toEqual({
       site: 'TestSite',
       _ssh_status: true,
       _ssh_error: null,
@@ -153,13 +153,13 @@ describe('endpoints with ?summarize (integration, mock mode)', () => {
   let serversJsonExisted, serversJsonOriginal;
 
   const topology = {
-    allowed_commands: ['get_server_stats'],
+    allowed_commands: ['get_server_stats', 'multi_cmd_demo'],
     sites: [{
       site: { name: 'Sum Site', id: 'SUM-1', timezone: 'UTC' },
-      allowed_commands: ['get_server_stats'],
+      allowed_commands: ['get_server_stats', 'multi_cmd_demo'],
       servers: [
-        { name: 'WIN-A', host: '10.7.7.1', port: 22, user: 'm', password: 'm', platform: 'windows', allowed_commands: ['get_server_stats'] },
-        { name: 'LIN-B', host: '10.7.7.2', port: 22, user: 'm', password: 'm', platform: 'linux', allowed_commands: ['get_server_stats'] },
+        { name: 'WIN-A', host: '10.0.0.20', port: 22, user: 'm', password: 'm', platform: 'windows', allowed_commands: ['get_server_stats', 'multi_cmd_demo'] },
+        { name: 'LIN-B', host: '10.0.0.21', port: 22, user: 'm', password: 'm', platform: 'linux', allowed_commands: ['get_server_stats', 'multi_cmd_demo'] },
       ],
     }],
   };
@@ -229,7 +229,7 @@ describe('endpoints with ?summarize (integration, mock mode)', () => {
     expect(Object.keys(cmd).sort()).toEqual(['linux', 'windows']);
 
     // nested: platform → host → { site, _ssh_status, _ssh_error, json_response }
-    const win = cmd.windows['10.7.7.1'];
+    const win = cmd.windows['10.0.0.20'];
     expect(win).toEqual({
       site: expect.any(String),
       _ssh_status: true,
@@ -238,7 +238,7 @@ describe('endpoints with ?summarize (integration, mock mode)', () => {
     });
     expect(win.json_response).toHaveProperty('CPU Usage (%)');
 
-    const lin = cmd.linux['10.7.7.2'];
+    const lin = cmd.linux['10.0.0.21'];
     expect(lin._ssh_status).toBe(true);
     expect(lin.json_response).toHaveProperty('CPU Usage (%)');
 
@@ -266,11 +266,29 @@ describe('endpoints with ?summarize (integration, mock mode)', () => {
     const lines = body.split('\n').filter(Boolean);
     const final = JSON.parse(lines[lines.length - 1]);
     // grouped by command → platform → host → { site, json_response, ... }
-    const leaf = final.get_server_stats.linux['10.7.7.2'];
+    const leaf = final.get_server_stats.linux['10.0.0.21'];
     expect(leaf).toBeDefined();
     expect(leaf._ssh_status).toBe(true);
     expect(typeof leaf.site).toBe('string');
     expect(leaf.json_response).toHaveProperty('CPU Usage (%)');
+  });
+
+  test('/run summarize=true over 2 servers × 2 commands → snapshot lines with two top-level command keys', async () => {
+    const { status, body } = await get('/run?format=json&commands=get_server_stats,multi_cmd_demo&summarize=true');
+    expect(status).toBe(200);
+    const lines = body.split('\n').filter(Boolean);
+    expect(lines.length).toBeGreaterThanOrEqual(1);
+    const final = JSON.parse(lines[lines.length - 1]); // last = complete aggregate
+    // R4-b: one top-level key per planned command; both present (2×2 = 4 pairs)
+    expect(Object.keys(final)).toEqual(['get_server_stats', 'multi_cmd_demo']);
+    for (const cmd of Object.keys(final)) {
+      expect(Object.keys(final[cmd]).sort()).toEqual(['linux', 'windows']);
+      expect(Object.keys(final[cmd].windows)).toEqual(['10.0.0.20']);
+      expect(Object.keys(final[cmd].linux)).toEqual(['10.0.0.21']);
+      // mock mode: every pair of this command succeeds
+      expect(final[cmd].windows['10.0.0.20']._ssh_status).toBe(true);
+      expect(final[cmd].linux['10.0.0.21']._ssh_status).toBe(true);
+    }
   });
 });
 
