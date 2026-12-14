@@ -25,7 +25,7 @@
  * strict backend↔frontend parity for all of it.
  */
 
-export const SUPPORTED_CHART_TYPES = ['barplot', 'scatter', 'pie'];
+export const SUPPORTED_CHART_TYPES = ['barplot', 'scatter', 'pie', 'calendar'];
 
 export const SUPPORTED_TYPES = [
   'string', 'number', 'boolean',

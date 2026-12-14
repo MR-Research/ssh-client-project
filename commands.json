@@ -1,6 +1,19 @@
 {
-  "commands": ["get_server_stats", "multi_cmd_demo"],
+  "commands": ["get_server_stats", "multi_cmd_demo", "get_pw_expiry_dates"],
   "command_settings": {
+    "get_pw_expiry_dates": {
+      "chart_type": "calendar",
+      "fields": {
+        "PasswordExpires": { "type": "datetime", "chart_type": "calendar" },
+        "PasswordLastSet": { "type": "datetime", "chart_type": "calendar" },
+        "DaysUntilExpiry": { "type": "number", "chart_type": "barplot" },
+        "Expired": { "type": "binary", "chart_type": "pie" },
+        "Enabled": { "type": "binary", "chart_type": "pie" },
+        "PasswordNeverExpires": { "type": "binary", "chart_type": "pie" },
+        "UserName": "categorical",
+        "DisplayName": "categorical"
+      }
+    },
     "get_server_stats": {
       "chart_type": "barplot",
       "fields": {

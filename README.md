@@ -202,7 +202,7 @@ Command configuration with **global** and **per-command** options (see
 | `require_converttojson` | boolean | Append `\| ConvertTo-Json` to PS1 scripts that lack it |
 | `powershell_wrapper` | boolean | Wrap PS1 scripts in `powershell -EncodedCommand` for Windows SSH exec |
 
-**`chart_type`** (optional, per-command *and* per-field): tells the dashboard how to render results. Supported values: `barplot`, `scatter`, `pie`. Unknown values warn and fall back.
+**`chart_type`** (optional, per-command *and* per-field): tells the dashboard how to render results. Supported values: `barplot`, `scatter`, `pie`, `calendar`. Unknown values warn and fall back.
 
 - **Per-command** (legacy): `command_settings.<cmd>.chart_type` applies to every field of that command that doesn't declare its own.
 - **Per-field** (preferred): a field declared as an object may carry its own `chart_type`:
@@ -220,6 +220,15 @@ The dashboard receives both the raw declaration and a fully-resolved
 `fieldsDetailed` map via `GET /` → `commandCharts.<cmd>.fieldsDetailed.<field>`
 (`{ type?, enum?, chart_type }`). `npm run validate` preserves explicit
 per-field `chart_type` values when syncing from captured mocks.
+
+**`calendar`** renders a month-grid calendar instead of a plot: every
+parseable date/datetime in the selected field is placed on its day. Each
+entry carries an "add to calendar" action that exports a one-event `.ics`
+("Update password") — opening it invokes the OS-native calendar handler
+(macOS Calendar.app, Windows Calendar/Outlook, etc.). Commands whose scripts
+return multiple records per server (JSON **arrays**, e.g.
+`get_pw_expiry_dates`) are supported end-to-end: the summarize stream keeps
+them under `json_response._items` and the UI expands one row per record.
 
 **Per-command configuration**:
 

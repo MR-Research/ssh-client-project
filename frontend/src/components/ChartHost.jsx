@@ -21,6 +21,10 @@
 //     by the unit factor and the axis title carries the unit
 //     ("Uptime (s) (days)"); ticks are human-readable ("127d 3h")
 //   datetime/date/time → scatter on an ApexCharts xaxis.type 'datetime' axis
+//   chart_type 'calendar' (any date-ish field) → CalendarWidget month grid:
+//     every parseable date/datetime in the field lands on a day cell; each
+//     entry exports a one-event .ics ("Update password") for the OS-native
+//     calendar handler (frontend/src/lib/ics.js)
 //   categorical       → value-count histogram; enum-declared values are always
 //     present (count 0 when absent), out-of-enum observations flagged
 //   binary            → true/false donut
@@ -43,6 +47,7 @@
 // placeholder (no console errors, no blank canvas).
 import { useEffect, useMemo, useState } from 'react';
 import ReactApexChart from 'react-apexcharts';
+import CalendarWidget from './CalendarWidget.jsx';
 import { chartTypeFor, coerceValue, fieldsFor, fieldType, fieldEnum, enumsFor } from '../lib/schema';
 import { parseNumeric, DURATION_UNIT_FACTORS, autoDurationUnit, formatDurationSeconds } from '../lib/metrics';
 import { apexOptions, PALETTE, ERROR_COLOR, GRID_COLOR } from '../lib/theme';
@@ -50,7 +55,7 @@ import { apexOptions, PALETTE, ERROR_COLOR, GRID_COLOR } from '../lib/theme';
 const TYPES = ['barplot', 'scatter', 'pie'];
 
 /** Field-selector plot-type markers (C2): the resolved per-field chart type. */
-const CHART_TYPE_META = { barplot: '📊 barplot', scatter: '📈 scatter', pie: '🥧 pie' };
+const CHART_TYPE_META = { barplot: '📊 barplot', scatter: '📈 scatter', pie: '🥧 pie', calendar: '🗓 calendar' };
 
 const toNum = v => {
   const n = typeof v === 'number' ? v : parseNumeric(v);
@@ -147,8 +152,13 @@ export default function ChartHost({
   // Which renderer owns the selected field: schema type takes precedence;
   // the §6 chips (barplot/scatter/pie) apply to percentage/number fields,
   // whose default is now the PER-FIELD resolved type (C2).
+  // Which renderer owns the selected field: the 'calendar' chart_type owns
+  // date/datetime visualisation regardless of chips; otherwise schema type
+  // takes precedence, and the §6 chips (barplot/scatter/pie) apply to
+  // percentage/number fields, whose default is the PER-FIELD type (C2).
   let renderer;
-  if (field && !TYPE_META[selType]) renderer = active || resolved || 'barplot';
+  if (field && resolved === 'calendar') renderer = 'calendar';
+  else if (field && !TYPE_META[selType]) renderer = active || resolved || 'barplot';
   else if (selType === 'categorical') renderer = resolved === 'pie' ? 'catpie' : 'categorical';
   else if (selType === 'binary') renderer = 'binary';
   else if (selType === 'duration') renderer = 'durbar';
@@ -183,6 +193,19 @@ export default function ChartHost({
         <div className="p-3 text-secondary small">No data yet — charts render as results stream in.</div>
       );
     }
+  } else if (renderer === 'calendar') {
+    // Calendar chart_type: every parseable date/datetime in the selected
+    // field lands on a month grid; each entry exports a one-event .ics
+    // ("Update password") for the OS native calendar handler.
+    chart = (
+      <CalendarWidget
+        key={`calendar:${resolved}:${field}:${commandName}`}
+        rows={rows}
+        field={field}
+        height={height}
+        disabled={disabled}
+      />
+    );
   } else if (renderer === 'durbar') {
     // C3: duration values are elapsed SECONDS → bar plot, x-axis = server
     // name, y-axis = seconds. The unit selector divides the axis values;
@@ -546,6 +569,7 @@ export default function ChartHost({
         {chipsVisible && field && active && active !== resolved ? ` · resolved ${resolved} (previewing ${active})` : ''}
         {chipsVisible && field && !active && resolved !== configured ? ` · resolved ${resolved} (command default: ${configured})` : ''}
         {renderer === 'durbar' ? ` · values are elapsed seconds (C3), axis unit: ${durUnit === 'auto' ? 'auto' : durUnit}` : ''}
+        {renderer === 'calendar' ? ' · click an entry to export a .ics ("Update password") for your OS calendar' : ''}
       </div>
       {chart}
     </div>
