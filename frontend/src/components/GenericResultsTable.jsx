@@ -131,7 +131,7 @@ export default function GenericResultsTable({
   );
 
   return (
-    <div className="table-responsive" style={{ overscrollBehavior: 'contain' }}>
+    <div className="table-responsive">
       <table
         className="table table-hover align-middle server-table"
         aria-label={pinned ? `Run results for command ${pinned}, by server` : 'Run results by server'}
