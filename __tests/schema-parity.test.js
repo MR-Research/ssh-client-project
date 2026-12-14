@@ -61,24 +61,35 @@ const RESULT_CASES = [
   }
 ];
 
-// C2 (Round-3 item 6): per-field chart resolution — chartTypeFor and the
+// C2 (Round-3 item 6) → R4-a (Round 4): per-field chart resolution —
+// command-level chart_type is REMOVED (no fallback remains), so the chart-map
+// builder no longer injects a command-level value. chartTypeFor 3-arg
+// (fieldsDetailed path, else raw fields) and 2-arg (→ 'barplot') plus the
 // fieldsDetailed computation must match between backend and frontend.
-// (Raw per-command settings shape; both sides resolve from fields +
-// command-level chart_type + enums identically.)
+// R4-a new keys: fieldSpec gains hidden/grouping_var/grouping_agg; grouping
+// targets are cross-validated at resolution time (reserved-token pass-through,
+// self-ref drop, unknown-target drop, invalid-agg drop) and fieldHidden is a
+// new export — all pinned in the matrix below.
 const CHART_CONFIG = {
   command_settings: {
     cmd_legacy: {
-      chart_type: 'pie',
-      fields: { A: 'percentage', B: 'number' }
+      fields: { A: 'percentage', B: 'number' }  // no per-field chart_type → all 'barplot'
     },
     cmd_mixed: {
-      chart_type: 'barplot',
       fields: {
         A: { type: 'number', chart_type: 'scatter' },  // { type, chart_type }
-        B: 'number',                                   // string → command fallback
+        B: 'number',                                   // undeclared → 'barplot' (silent)
         C: { chart_type: 'pie' },                      // { chart_type } alone
-        D: { type: 'categorical', enum: ['x'], chart_type: 'donut' }, // invalid → command fallback
-        E: { type: '', enum: ['y'] }                   // enums-map fallback below
+        D: { type: 'categorical', enum: ['x'], chart_type: 'donut' }, // invalid → warn → 'barplot'
+        E: { type: '', enum: ['y'] },                  // enums-map fallback below
+        G: { type: 'number', grouping_var: 'site' },                  // reserved token → kept, no agg key
+        H: { type: 'number', grouping_var: 'A', grouping_agg: 'mean' }, // sibling → kept
+        I: { type: 'number', grouping_var: 'I' },                      // self-ref → drop
+        J: { type: 'number', grouping_var: 'nope' },                   // unknown target → drop
+        K: { type: 'number', grouping_var: 'A', grouping_agg: 'median' }, // invalid agg → agg dropped only
+        L: { type: 'number', grouping_var: 7 },                       // non-string → drop
+        XH: { type: 'number', hidden: true },                          // hidden → key present
+        XF: { type: 'number', hidden: false }                          // hidden:false → key absent
       },
       enums: { E: ['p', 'q'] }
     },
@@ -90,8 +101,34 @@ const CHART_CALLS = [
   ['cmd_legacy', 'A'], ['cmd_legacy', 'B'], ['cmd_legacy', 'nope'],
   ['cmd_mixed', 'A'], ['cmd_mixed', 'B'], ['cmd_mixed', 'C'],
   ['cmd_mixed', 'D'], ['cmd_mixed', 'E'],
+  ['cmd_mixed', 'G'], ['cmd_mixed', 'I'], ['cmd_mixed', 'XH'],
   ['cmd_bare', 'G'], ['cmd_missing', 'z'], ['not_a_command', 'f']
 ];
+
+// R4-a new-key parity: fieldSpec normalization (hidden / grouping_var /
+// grouping_agg) must be identical on both modules.
+const SPEC_CASES = [
+  { type: 'number', hidden: true },
+  { type: 'number', hidden: false },
+  { type: 'number' },
+  'number',
+  { type: 'number', grouping_var: ' site ' },
+  { type: 'number', grouping_var: 42 },
+  { type: 'number', grouping_var: '   ' },
+  { type: 'number', grouping_var: null },
+  { type: 'number', grouping_agg: 'mean' },
+  { type: 'number', grouping_agg: 'sum' },
+  { type: 'number', grouping_agg: 'median' },
+  { type: 'number', grouping_var: 'site', grouping_agg: 'mean' }
+];
+
+// R4-a new export: fieldHidden(fields, name) → boolean on both modules.
+const HIDDEN_FIELDS = {
+  H1: { type: 'number', hidden: true },
+  H2: { type: 'number', hidden: false },
+  H3: 'number'
+};
+const HIDDEN_NAMES = ['H1', 'H2', 'H3', 'missing', ''];
 
 describe('lib/schema.js — extended type system', () => {
   const cfg = {
@@ -112,9 +149,9 @@ describe('lib/schema.js — extended type system', () => {
     ]));
   });
 
-  test('getSchema returns chart_type + fields + enums; object-form fields work', () => {
+  test('getSchema returns fields + enums + fieldsDetailed (R4-a: top-level chart_type removed)', () => {
     const s = backend.getSchema(cfg, 'c');
-    expect(s.chart_type).toBe('pie');
+    expect(s).not.toHaveProperty('chart_type');
     expect(backend.fieldType(s.fields, 'H')).toBe('categorical');
     expect(backend.fieldEnum(s.fields, 'H')).toEqual(['a', 'b']);
     expect(backend.fieldEnum(s.fields, 'Legacy', s.enums)).toEqual(['x', 'y']);
@@ -152,10 +189,15 @@ describe('backend ↔ frontend schema parity', () => {
     const chartConfig = JSON.parse(process.argv[5]);
     const chartCommands = JSON.parse(process.argv[6]);
     const chartCalls = JSON.parse(process.argv[7]);
+    const specCases = JSON.parse(process.argv[8]);
+    const hiddenFields = JSON.parse(process.argv[9]);
+    const hiddenNames = JSON.parse(process.argv[10]);
     const chartMap = {};
     for (const cmd of Object.keys(chartConfig.command_settings)) {
       const cs = chartConfig.command_settings[cmd];
-      chartMap[cmd] = { chart_type: cs.chart_type || '', fields: cs.fields || {}, enums: cs.enums || {} };
+      // R4-a: the served wire has no command-level chart_type — the builder
+      // no longer injects one (legacy keys were dropped from the fixture).
+      chartMap[cmd] = { fields: cs.fields || {}, enums: cs.enums || {} };
     }
     const out = {
       coerce: matrix.map(([t, v]) => String(fe.coerceValue(v, t))),
@@ -169,14 +211,17 @@ describe('backend ↔ frontend schema parity', () => {
         const served = { [c]: { ...chartMap[c], fieldsDetailed: fe.fieldsDetailedFor(chartMap, c) } };
         return JSON.stringify(fe.fieldsDetailedFor(served, c));
       }),
-      fieldsDetailedEmpty: JSON.stringify(fe.fieldsDetailedFor({ cmd_missing: {} }, 'cmd_missing'))
+      fieldsDetailedEmpty: JSON.stringify(fe.fieldsDetailedFor({ cmd_missing: {} }, 'cmd_missing')),
+      specs: specCases.map(e => JSON.stringify(fe.fieldSpec(e))),
+      hidden: hiddenNames.map(n => fe.fieldHidden(hiddenFields, n))
     };
     process.stdout.write(JSON.stringify(out));
   `;
   const raw = execFileSync(process.execPath, ['--input-type=module', '-e', script,
     JSON.stringify(MATRIX), JSON.stringify(RESULT_CASES),
     JSON.stringify(DURATION_MATRIX), JSON.stringify(DURATION_RESULT_CASES),
-    JSON.stringify(CHART_CONFIG), JSON.stringify(CHART_COMMANDS), JSON.stringify(CHART_CALLS)],
+    JSON.stringify(CHART_CONFIG), JSON.stringify(CHART_COMMANDS), JSON.stringify(CHART_CALLS),
+    JSON.stringify(SPEC_CASES), JSON.stringify(HIDDEN_FIELDS), JSON.stringify(HIDDEN_NAMES)],
     { cwd: path.join(__dirname, '..'), encoding: 'utf8' });
   const fe = JSON.parse(raw);
 
@@ -189,6 +234,8 @@ describe('backend ↔ frontend schema parity', () => {
   const beCtLegacy = CHART_COMMANDS.map(c => backend.chartTypeFor(beChartMap, c));
   const beCtPerField = CHART_CALLS.map(([, cmd, f]) => backend.chartTypeFor(beChartMap, cmd, f));
   const beFieldsDetailed = CHART_COMMANDS.map(c => JSON.stringify(backend.getSchema(CHART_CONFIG, c).fieldsDetailed));
+  const beSpecs = SPEC_CASES.map(e => JSON.stringify(backend.fieldSpec(e)));
+  const beHidden = HIDDEN_NAMES.map(n => backend.fieldHidden(HIDDEN_FIELDS, n));
 
   test('coerceValue identical on both modules for the whole fixture matrix', () => {
     MATRIX.forEach(([t, v], i) => {
@@ -234,18 +281,51 @@ describe('backend ↔ frontend schema parity', () => {
     });
   });
 
-  test('C2: chartTypeFor identical on both modules (2-arg legacy + 3-arg per-field)', () => {
+  test('R4-a: chartTypeFor identical on both modules (2-arg → barplot; 3-arg per-field)', () => {
     expect(fe.ctLegacy).toEqual(beCtLegacy);
+    // no command-level fallback remains: every 2-arg call resolves to 'barplot'
+    expect(fe.ctLegacy).toEqual(CHART_COMMANDS.map(() => 'barplot'));
     expect(fe.ctPerField).toEqual(beCtPerField);
   });
 
-  test('C2: fieldsDetailed resolution identical on both modules (compute path)', () => {
+  test('R4-a: fieldSpec parity — hidden/grouping_var/grouping_agg normalization identical', () => {
+    expect(fe.specs).toEqual(beSpecs);
+    // spot-pin the resolution semantics both modules must agree on
+    const parsed = beSpecs.map(s => JSON.parse(s));
+    expect(parsed[0].hidden).toBe(true);            // { hidden: true }
+    expect(parsed[1].hidden).toBeUndefined();       // { hidden: false } → key omitted
+    expect(parsed[4].grouping_var).toBe('site');    // ' site ' trimmed
+    expect(parsed[5].grouping_var).toBeUndefined(); // 42 (non-string) → dropped
+    expect(parsed[6].grouping_var).toBeUndefined(); // '   ' (empty) → dropped
+    expect(parsed[7].grouping_var).toBeUndefined(); // null (undeclared) → silent
+    expect(parsed[8].grouping_agg).toBe('mean');
+    expect(parsed[9].grouping_agg).toBe('sum');
+    expect(parsed[10].grouping_agg).toBeUndefined(); // 'median' invalid → dropped
+    expect(parsed[11]).toEqual({ type: 'number', enum: undefined, chart_type: undefined, hidden: undefined, grouping_var: 'site', grouping_agg: 'mean' });
+  });
+
+  test('R4-a: fieldHidden parity — boolean on both modules for every name case', () => {
+    expect(fe.hidden).toEqual(beHidden);
+    expect(beHidden).toEqual([true, false, false, false, false]);
+  });
+
+  test('R4-a: fieldsDetailed resolution identical on both modules (compute path, incl. grouping cross-validation)', () => {
     CHART_COMMANDS.forEach((c, i) => {
       expect(JSON.parse(fe.fieldsDetailed[i])).toEqual(JSON.parse(beFieldsDetailed[i]));
     });
+    // pin the cross-validation outcomes both sides must agree on:
+    const mixed = JSON.parse(beFieldsDetailed[1]);
+    expect(mixed.G).toEqual({ type: 'number', chart_type: 'barplot', grouping_var: 'site' });            // reserved token passes, undeclared agg → key absent
+    expect(mixed.H).toEqual({ type: 'number', chart_type: 'barplot', grouping_var: 'A', grouping_agg: 'mean' }); // sibling kept
+    expect(mixed.I).toEqual({ type: 'number', chart_type: 'barplot' });                                  // self-ref dropped
+    expect(mixed.J).toEqual({ type: 'number', chart_type: 'barplot' });                                  // unknown target dropped
+    expect(mixed.K).toEqual({ type: 'number', chart_type: 'barplot', grouping_var: 'A' });               // invalid agg dropped only
+    expect(mixed.L).toEqual({ type: 'number', chart_type: 'barplot' });                                  // non-string dropped
+    expect(mixed.XH).toEqual({ type: 'number', chart_type: 'barplot', hidden: true });
+    expect(mixed.XF).toEqual({ type: 'number', chart_type: 'barplot' });                                 // hidden:false → key absent
   });
 
-  test('C2: fieldsDetailedFor prefers a served fieldsDetailed over recomputing', () => {
+  test('R4-a: fieldsDetailedFor prefers a served fieldsDetailed over recomputing', () => {
     CHART_COMMANDS.forEach((c, i) => {
       // served copy (with fieldsDetailed present) must be passed through unchanged
       expect(JSON.parse(fe.fieldsDetailedServed[i])).toEqual(JSON.parse(fe.fieldsDetailed[i]));

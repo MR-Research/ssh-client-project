@@ -1,13 +1,12 @@
 {
-  "_comment": "Template for commands.json (copy to commands.json and adjust). Per-command settings live under command_settings[name]: chart_type is one of \"barplot\" | \"scatter\" | \"pie\" | \"calendar\" (empty = barplot) and remains the LEGACY FALLBACK. fields maps each returned property to a data type: string | number | boolean | percentage | duration | datetime | date | time | categorical | binary. A field may be a plain type string, { \"type\": ... , \"enum\": [allowed, values] }, { \"type\": ... , \"enum\": [...], \"chart_type\": ... }, or { \"chart_type\": ... } alone (type then optional/unknown — the value passes through unchanged). Per-field chart_type resolution: field.chart_type → command chart_type → \"barplot\". An optional top-level enums map declares the same enums. Unknown/empty types pass values through unchanged. duration fields are elapsed SECONDS: numbers or strings like \"2d 3h\" / \"127 Days, 3 Hours, 42 Minutes\" coerce to seconds on both backend and frontend. \"npm run validate\" keeps explicit types AND explicit per-field chart_type when it syncs fields from captured mocks.",
- "commands": [
+  "_comment": "Template for commands.json (copy to commands.json and adjust). Per-command settings live under command_settings[name]. AS OF ROUND 4 (contract R4-a) THERE IS NO COMMAND-LEVEL chart_type: it is ignored (warned once on load) and stripped from the served schema — declare chart_type PER FIELD. Each field entry is \"<type>\" | { \"type\": ..., \"chart_type\": ... } | { \"chart_type\": ... } alone | { \"type\": ..., \"enum\": [values], \"chart_type\": ... }; chart_type is REQUIRED in object form for predictable rendering (one of \"barplot\" | \"scatter\" | \"pie\" | \"calendar\"; a field without one silently renders as barplot). R4-a field keys: \"hidden\": true marks a VIEW property (field still coerces/persists, but is excluded from the chart-field picker and pinned table columns; muted-badge in ALL-mode row breakdowns). \"grouping_var\": a sibling field name of the SAME command, or a reserved row token: site | server | platform | os — the barplot then groups rows by that value (categories in row order, missing → em-dash). \"grouping_agg\": \"sum\" (default) | \"mean\" over the numeric field per group. Invalid grouping targets/agg warn and are dropped at load. An optional top-level enums map declares the same enums. Unknown/empty types pass values through unchanged. duration fields are elapsed SECONDS: numbers or strings like \"2d 3h\" / \"127 Days, 3 Hours, 42 Minutes\" coerce to seconds on both backend and frontend. \"npm run validate\" keeps explicit types AND explicit per-field chart_type when it syncs fields from captured mocks, migrates any legacy command-level chart_type into per-field declarations (Round 4), and preserves hidden/grouping_* verbatim — it never invents them.",
+  "commands": [
     "get_server_stats",
     "multi_cmd_demo",
     "get_pw_expiry_dates"
   ],
   "command_settings": {
     "get_pw_expiry_dates": {
-      "chart_type": "calendar",
       "fields": {
         "PasswordExpires": {
           "type": "datetime",
@@ -33,23 +32,48 @@
           "type": "binary",
           "chart_type": "pie"
         },
-        "UserName": "categorical",
-        "DisplayName": "categorical"
+        "UserName": {
+          "type": "categorical",
+          "chart_type": "barplot"
+        },
+        "DisplayName": {
+          "type": "categorical",
+          "chart_type": "barplot"
+        }
       }
     },
     "get_server_stats": {
-      "chart_type": "barplot",
       "fields": {
-        "CPU Usage (%)": "percentage",
-        "RAM Total (GB)": "number",
-        "RAM Used (GB)": "number",
-        "RAM Free (GB)": "number",
-        "RAM Usage (%)": "percentage",
-        "System Uptime": "duration"
+        "CPU Usage (%)": {
+          "type": "percentage",
+          "chart_type": "barplot"
+        },
+        "RAM Total (GB)": {
+          "type": "number",
+          "chart_type": "barplot",
+          "hidden": true
+        },
+        "RAM Used (GB)": {
+          "type": "number",
+          "chart_type": "barplot",
+          "grouping_var": "site",
+          "grouping_agg": "sum"
+        },
+        "RAM Free (GB)": {
+          "type": "number",
+          "chart_type": "barplot"
+        },
+        "RAM Usage (%)": {
+          "type": "percentage",
+          "chart_type": "barplot"
+        },
+        "System Uptime": {
+          "type": "duration",
+          "chart_type": "barplot"
+        }
       }
     },
     "multi_cmd_demo": {
-      "chart_type": "pie",
       "fields": {
         "Disk Used (GB)": {
           "type": "number",

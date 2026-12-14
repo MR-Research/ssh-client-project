@@ -2,6 +2,11 @@
  * Round-3 item 6a: per-field chart_type in lib/schema.js (declaration forms,
  * C2 resolution order, GET / exposure) + item 1a (availableServersDetailed)
  * + validate.js preservation of explicit per-field chart_type.
+ * Round 4 (R4-a): command-level chart_type REMOVED — the fieldSpec describe
+ * extends to the new hidden/grouping_var/grouping_agg keys and the resolution
+ * describe reworks the C2 order as field.chart_type ?? 'barplot' (no
+ * command-level fallback; reserved-token/self-ref/unknown-target grouping
+ * cross-validation at resolution time).
  */
 const path = require('path');
 const fs = require('fs');
@@ -49,19 +54,68 @@ describe('fieldSpec — the three declaration forms (+ { chart_type } alone)', (
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
   });
+
+  // ── R4-a: hidden / grouping_var / grouping_agg on fieldSpec ──
+
+  test('hidden: true is surfaced; false / absent → undefined (key omitted downstream)', () => {
+    expect(schemaLib.fieldSpec({ type: 'number', hidden: true }).hidden).toBe(true);
+    expect(schemaLib.fieldSpec({ type: 'number', hidden: false }).hidden).toBeUndefined();
+    expect(schemaLib.fieldSpec({ type: 'number' }).hidden).toBeUndefined();
+    expect(schemaLib.fieldSpec('number').hidden).toBeUndefined();
+  });
+
+  test('grouping_var: valid string trimmed; non-string/empty → warn + undefined', () => {
+    expect(schemaLib.fieldSpec({ type: 'number', grouping_var: '  site ' }).grouping_var).toBe('site');
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(schemaLib.fieldSpec({ type: 'number', grouping_var: 42 }).grouping_var).toBeUndefined();
+    expect(schemaLib.fieldSpec({ type: 'number', grouping_var: '   ' }).grouping_var).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
+  });
+
+  test('grouping_var: absent/undeclared is silent', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(schemaLib.fieldSpec({ type: 'number' }).grouping_var).toBeUndefined();
+    expect(schemaLib.fieldSpec({ type: 'number', grouping_var: null }).grouping_var).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  test('grouping_agg: sum/mean kept; invalid → warn + undefined; absent silent', () => {
+    expect(schemaLib.fieldSpec({ type: 'number', grouping_agg: 'mean' }).grouping_agg).toBe('mean');
+    expect(schemaLib.fieldSpec({ type: 'number', grouping_agg: 'sum' }).grouping_agg).toBe('sum');
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(schemaLib.fieldSpec({ type: 'number', grouping_agg: 'median' }).grouping_agg).toBeUndefined();
+    expect(schemaLib.fieldSpec({ type: 'number', grouping_agg: 'sum' }).grouping_agg).toBe('sum');
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  test('fieldHidden export: true iff entry declares hidden: true', () => {
+    const fields = {
+      H1: { type: 'number', hidden: true },
+      H2: { type: 'number', hidden: false },
+      H3: 'number',
+    };
+    expect(schemaLib.fieldHidden(fields, 'H1')).toBe(true);
+    expect(schemaLib.fieldHidden(fields, 'H2')).toBe(false);
+    expect(schemaLib.fieldHidden(fields, 'H3')).toBe(false);
+    expect(schemaLib.fieldHidden(fields, 'missing')).toBe(false);
+    expect(schemaLib.fieldHidden(undefined, 'x')).toBe(false);
+  });
 });
 
-describe('chartTypeFor — C2 resolution order (field → command → barplot)', () => {
+describe('chartTypeFor — R4-a resolution (field.chart_type ?? barplot; no command-level fallback)', () => {
   const config = {
     commands: ['cmd_layered', 'cmd_default', 'cmd_missing'],
     command_settings: {
       cmd_layered: {
-        chart_type: 'pie',
+        chart_type: 'pie', // legacy command-level key: warns once, ignored (R4-a)
         fields: {
-          A: { type: 'number', chart_type: 'scatter' },   // field beats command
-          B: 'number',                                    // command fallback
+          A: { type: 'number', chart_type: 'scatter' },   // field declaration wins
+          B: 'number',                                    // undeclared → 'barplot' (silent)
           C: { chart_type: 'barplot' },                   // chart-only form
-          D: { type: 'categorical', chart_type: 'donut' } // invalid → command fallback
+          D: { type: 'categorical', chart_type: 'donut' } // invalid → warn + 'barplot'
         }
       },
       cmd_default: {
@@ -73,19 +127,23 @@ describe('chartTypeFor — C2 resolution order (field → command → barplot)',
   };
   const map = schemaLib.buildSchemas(config, config.commands);
 
-  test('field chart_type wins over command-level', () => {
+  test('field chart_type wins (the only declaration site)', () => {
     expect(schemaLib.chartTypeFor(map, 'cmd_layered', 'A')).toBe('scatter');
   });
 
-  test('unset field falls back to command-level chart_type', () => {
-    expect(schemaLib.chartTypeFor(map, 'cmd_layered', 'B')).toBe('pie');
+  test('undeclared field → barplot (silent legacy default); command-level value no longer consulted', () => {
+    expect(schemaLib.chartTypeFor(map, 'cmd_layered', 'B')).toBe('barplot'); // was 'pie' under C2
     expect(schemaLib.chartTypeFor(map, 'cmd_layered', 'C')).toBe('barplot');
   });
 
-  test('invalid field chart_type falls back to command-level (with warn)', () => {
+  test('invalid field chart_type → warn + barplot (raw path; already-normalized values warn at build time)', () => {
+    // Raw-only map (no served fieldsDetailed) so chartTypeFor re-resolves via
+    // the raw fields path and the invalid declaration warns inside the spy.
+    const rawMap = { cmd_layered: { fields: config.command_settings.cmd_layered.fields } };
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(schemaLib.chartTypeFor(map, 'cmd_layered', 'D')).toBe('pie');
+    expect(schemaLib.chartTypeFor(rawMap, 'cmd_layered', 'D')).toBe('barplot'); // was 'pie' under C2
     expect(warn).toHaveBeenCalled();
+    expect(warn.mock.calls.some(c => c[0].includes('donut'))).toBe(true);
     warn.mockRestore();
   });
 
@@ -94,53 +152,115 @@ describe('chartTypeFor — C2 resolution order (field → command → barplot)',
     expect(schemaLib.chartTypeFor(map, 'cmd_default', 'Y')).toBe('scatter');
   });
 
-  test('unknown field falls back; commands without command-level value → barplot default', () => {
-    expect(schemaLib.chartTypeFor(map, 'cmd_layered', 'nope')).toBe('pie');      // → command level
-    expect(schemaLib.chartTypeFor(map, 'cmd_default', 'nope')).toBe('barplot');  // → default
+  test('unknown field → barplot; unknown command → barplot', () => {
+    expect(schemaLib.chartTypeFor(map, 'cmd_layered', 'nope')).toBe('barplot');  // was 'pie' under C2
+    expect(schemaLib.chartTypeFor(map, 'cmd_default', 'nope')).toBe('barplot');
     expect(schemaLib.chartTypeFor(map, 'cmd_missing', 'z')).toBe('barplot');
     expect(schemaLib.chartTypeFor(map, 'not_a_command', 'f')).toBe('barplot');
   });
 
-  test('backward compatible: fieldName omitted returns command-level value as today', () => {
-    expect(schemaLib.chartTypeFor(map, 'cmd_layered')).toBe('pie');
-    expect(schemaLib.chartTypeFor(map, 'cmd_default')).toBe(''); // unset → '' (caller defaults)
-    expect(schemaLib.chartTypeFor(map, 'not_a_command')).toBe('');
+  test('2-arg legacy call → barplot (command-level value REMOVED from the wire)', () => {
+    expect(schemaLib.chartTypeFor(map, 'cmd_layered')).toBe('barplot'); // was 'pie'
+    expect(schemaLib.chartTypeFor(map, 'cmd_default')).toBe('barplot'); // was ''
+    expect(schemaLib.chartTypeFor(map, 'not_a_command')).toBe('barplot'); // was ''
+  });
+
+  test('fieldsDetailed path is preferred over raw fields when served', () => {
+    // Served map: raw fields declare nothing, but fieldsDetailed carries an
+    // authoritative per-field chart_type → it wins.
+    const cc = { c: { fields: { A: 'number' }, fieldsDetailed: { A: { type: 'number', chart_type: 'pie' } } } };
+    expect(schemaLib.chartTypeFor(cc, 'c', 'A')).toBe('pie');
+  });
+
+  test('invalid served fieldsDetailed value → warn + barplot', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const cc = { c: { fields: { A: 'number' }, fieldsDetailed: { A: { type: 'number', chart_type: 'donut' } } } };
+    expect(schemaLib.chartTypeFor(cc, 'c', 'A')).toBe('barplot');
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 });
 
-describe('getSchema/buildSchemas — fieldsDetailed (resolved { type?, enum?, chart_type })', () => {
+describe('getSchema/buildSchemas — fieldsDetailed (R4-a wire invariants)', () => {
   const config = {
     command_settings: {
       c: {
-        chart_type: 'pie',
+        chart_type: 'pie', // legacy key: warned + stripped, never echoed
         fields: {
           A: { type: 'number', chart_type: 'scatter' },
           B: 'number',
           C: { chart_type: 'barplot' },
-          H: { type: 'categorical', chart_type: 'pie' }
+          H: { type: 'categorical', chart_type: 'pie' },
+          // R4-a grouping keys (same-command fields map + reserved tokens):
+          G1: { type: 'number', grouping_var: 'A', grouping_agg: 'mean' },  // sibling target
+          G2: { type: 'number', grouping_var: 'site' },                     // reserved token, agg defaults
+          G3: { type: 'number', grouping_var: 'G3' },                       // self-ref → drop
+          G4: { type: 'number', grouping_var: 'nope' },                      // unknown → drop
+          G5: { type: 'number', grouping_var: 'A', grouping_agg: 'median' }, // invalid agg → drop
+          G6: { type: 'number', grouping_var: 42 },                          // non-string → drop
+          XH: { type: 'number', hidden: true },
+          XF: { type: 'number', hidden: false }
         },
         enums: { H: ['healthy', 'degraded'] }
       }
     }
   };
 
-  test('raw fields map is unchanged (back-compat); top-level chart_type stays legacy', () => {
+  test('top-level chart_type key REMOVED (R4-a); raw fields map unchanged (back-compat)', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     const s = schemaLib.getSchema(config, 'c');
-    expect(s.chart_type).toBe('pie');
+    expect(s).not.toHaveProperty('chart_type');
+    // deprecated command-level key warns ONCE per command (module-level dedupe);
+    // grouping warnings may fire repeatedly per lookup, so count only the deprecation warn
+    expect(warn.mock.calls.filter(c => c[0] ===
+      'command_settings.c.chart_type is deprecated (R4-a) — declare chart_type per field; value ignored').length).toBe(1);
     expect(s.fields).toEqual(config.command_settings.c.fields);
     expect(s.enums).toEqual(config.command_settings.c.enums);
+    warn.mockRestore();
   });
 
-  test('fieldsDetailed resolves every declared field per C2', () => {
+  test('chart_type is always present + valid; field declaration wins, silent barplot default otherwise', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     const { fieldsDetailed } = schemaLib.getSchema(config, 'c');
     expect(fieldsDetailed.A).toEqual({ type: 'number', chart_type: 'scatter' });
-    expect(fieldsDetailed.B).toEqual({ type: 'number', chart_type: 'pie' });   // command fallback
-    expect(fieldsDetailed.C).toEqual({ chart_type: 'barplot' });                // no type key when empty
+    expect(fieldsDetailed.B).toEqual({ type: 'number', chart_type: 'barplot' }); // command-level gone → barplot
+    expect(fieldsDetailed.C).toEqual({ chart_type: 'barplot' });                  // no type key when empty
     expect(fieldsDetailed.H).toEqual({ type: 'categorical', enum: ['healthy', 'degraded'], chart_type: 'pie' });
+    warn.mockRestore();
+  });
+
+  test('grouping cross-validation at resolution: sibling/reserved kept, self-ref/unknown/invalid-agg dropped', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const { fieldsDetailed } = schemaLib.getSchema(config, 'c');
+    expect(fieldsDetailed.G1).toEqual({ type: 'number', chart_type: 'barplot', grouping_var: 'A', grouping_agg: 'mean' });
+    expect(fieldsDetailed.G2).toEqual({ type: 'number', chart_type: 'barplot', grouping_var: 'site' }); // agg undeclared → key absent
+    expect(fieldsDetailed.G3).toEqual({ type: 'number', chart_type: 'barplot' });  // self-ref → both keys dropped
+    expect(fieldsDetailed.G4).toEqual({ type: 'number', chart_type: 'barplot' });  // unknown target → both dropped
+    expect(fieldsDetailed.G5).toEqual({ type: 'number', chart_type: 'barplot', grouping_var: 'A' }); // invalid agg → agg dropped only
+    expect(fieldsDetailed.G6).toEqual({ type: 'number', chart_type: 'barplot' });  // non-string → dropped
+    // 4 distinct grouping warnings: G3 self-ref, G4 unknown target, G5 invalid
+    // agg, G6 non-string gv (fieldSpec-level warnings may be emitted twice per
+    // lookup — the existing fieldEnum→fieldSpec re-spec pattern — hence unique)
+    const uniqueGroupingWarns = [...new Set(warn.mock.calls.filter(c => /grouping/.test(c[0])).map(c => c[0]))];
+    expect(uniqueGroupingWarns).toHaveLength(4);
+    expect(uniqueGroupingWarns.some(w => w.includes("'G3' grouping_var references itself"))).toBe(true);
+    expect(uniqueGroupingWarns.some(w => w.includes("'G4' grouping_var 'nope' is not a sibling field"))).toBe(true);
+    expect(uniqueGroupingWarns.some(w => w.includes("grouping_agg 'median' is invalid"))).toBe(true);
+    expect(uniqueGroupingWarns.some(w => w.includes('grouping_var must be a non-empty string'))).toBe(true);
+    warn.mockRestore();
+  });
+
+  test('hidden present iff true', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const { fieldsDetailed } = schemaLib.getSchema(config, 'c');
+    expect(fieldsDetailed.XH).toEqual({ type: 'number', chart_type: 'barplot', hidden: true });
+    expect(fieldsDetailed.XF).toEqual({ type: 'number', chart_type: 'barplot' }); // hidden:false → key omitted
+    warn.mockRestore();
   });
 
   test('buildSchemas carries fieldsDetailed for every command', () => {
     const map = schemaLib.buildSchemas(config, ['c', 'other']);
+    expect(map.c).not.toHaveProperty('chart_type');
     expect(map.c.fieldsDetailed.A.chart_type).toBe('scatter');
     expect(map.other.fieldsDetailed).toEqual({});
   });
@@ -197,10 +317,10 @@ describe('GET / — availableServersDetailed (C1) + per-field chart info (C2)', 
     expect(discovery.success).toBe(true);
   }, 20000);
 
-  test('availableServersDetailed: [{ name, site, platform, allowedCommands }] with the REAL platform', () => {
+  test('availableServersDetailed: [{ name, site, siteId, platform, allowedCommands }] with the REAL platform (R4-b adds siteId)', () => {
     expect(discovery.availableServersDetailed).toEqual([
-      { name: 'WIN-A', site: 'C2 Site', platform: 'windows', allowedCommands: ['get_server_stats', 'multi_cmd_demo'] },
-      { name: 'LIN-B', site: 'C2 Site', platform: 'linux', allowedCommands: ['get_server_stats', 'multi_cmd_demo'] }
+      { name: 'WIN-A', site: 'C2 Site', siteId: 'C2SITE', platform: 'windows', allowedCommands: ['get_server_stats', 'multi_cmd_demo'] },
+      { name: 'LIN-B', site: 'C2 Site', siteId: 'C2SITE', platform: 'linux', allowedCommands: ['get_server_stats', 'multi_cmd_demo'] }
     ]);
   });
 
@@ -208,11 +328,12 @@ describe('GET / — availableServersDetailed (C1) + per-field chart info (C2)', 
     expect(discovery.availableServers).toEqual(['WIN-A', 'LIN-B']);
   });
 
-  test('commandCharts keeps legacy top-level chart_type + raw fields', () => {
-    expect(discovery.commandCharts.get_server_stats.chart_type).toBe('barplot');
-    // raw form preserved (string entries for the legacy-fallback command)
-    expect(discovery.commandCharts.get_server_stats.fields['CPU Usage (%)']).toBe('percentage');
-    expect(discovery.commandCharts.multi_cmd_demo.chart_type).toBe('pie');
+  test('commandCharts: top-level chart_type key REMOVED (R4-a); raw fields preserved', () => {
+    expect(discovery.commandCharts.get_server_stats).not.toHaveProperty('chart_type');
+    // migrated commands.json: object-form per-field declarations (R4-a demo keys included)
+    expect(discovery.commandCharts.get_server_stats.fields['CPU Usage (%)']).toEqual({ type: 'percentage', chart_type: 'barplot' });
+    expect(discovery.commandCharts.multi_cmd_demo).not.toHaveProperty('chart_type');
+    expect(discovery.commandCharts.get_pw_expiry_dates).not.toHaveProperty('chart_type');
   });
 
   test('commandCharts.multi_cmd_demo.fieldsDetailed exposes the per-field C2 chart types', () => {
@@ -230,12 +351,30 @@ describe('GET / — availableServersDetailed (C1) + per-field chart info (C2)', 
     });
   });
 
-  test('commandCharts.get_server_stats.fieldsDetailed uses the legacy command-level fallback', () => {
+  test('commandCharts.get_server_stats.fieldsDetailed: all barplot + R4-a demo keys (hidden / grouping_var)', () => {
     const fd = discovery.commandCharts.get_server_stats.fieldsDetailed;
-    const types = Object.values(fd);
-    expect(types.length).toBe(6);
-    types.forEach(spec => expect(spec.chart_type).toBe('barplot'));
-    expect(fd['System Uptime']).toEqual({ type: 'duration', chart_type: 'barplot' });
+    expect(fd).toEqual({
+      'CPU Usage (%)': { type: 'percentage', chart_type: 'barplot' },
+      'RAM Total (GB)': { type: 'number', chart_type: 'barplot', hidden: true },
+      'RAM Used (GB)': { type: 'number', chart_type: 'barplot', grouping_var: 'site', grouping_agg: 'sum' },
+      'RAM Free (GB)': { type: 'number', chart_type: 'barplot' },
+      'RAM Usage (%)': { type: 'percentage', chart_type: 'barplot' },
+      'System Uptime': { type: 'duration', chart_type: 'barplot' }
+    });
+    // grouping_var 'site' is a reserved row token — cross-validated at resolution time
+    expect(fd['RAM Used (GB)'].grouping_var).toBe('site');
+    expect(fd['RAM Used (GB)'].grouping_agg).toBe('sum');
+  });
+
+  test('commandCharts.get_pw_expiry_dates.fieldsDetailed: per-field calendar/pie declarations + migrated barplot fields', () => {
+    const fd = discovery.commandCharts.get_pw_expiry_dates.fieldsDetailed;
+    expect(fd['PasswordExpires']).toEqual({ type: 'datetime', chart_type: 'calendar' });
+    expect(fd['PasswordLastSet'].chart_type).toBe('calendar');
+    expect(fd['DaysUntilExpiry'].chart_type).toBe('barplot');
+    expect(fd['Expired'].chart_type).toBe('pie');
+    // UserName/DisplayName migrated from the removed command-level 'calendar' to explicit barplot
+    expect(fd['UserName']).toEqual({ type: 'categorical', chart_type: 'barplot' });
+    expect(fd['DisplayName']).toEqual({ type: 'categorical', chart_type: 'barplot' });
   });
 });
 
