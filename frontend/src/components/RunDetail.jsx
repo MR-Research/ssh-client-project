@@ -31,7 +31,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { discover, getRun, listRuns } from '../lib/api';
 import { coerceResult, fieldsFor } from '../lib/schema';
-import { summarizeRows, formatUptime, formatDurationSeconds } from '../lib/metrics';
+import { summarizeRows, formatUptime, formatDurationSeconds, envelopeRows } from '../lib/metrics';
 import { useRunHash } from '../lib/use-hash-route';
 import ChartHost from './ChartHost.jsx';
 import GenericResultsTable from './GenericResultsTable.jsx';
@@ -176,21 +176,15 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
   const cc = isLive ? (live.commandCharts || {}) : (disc?.commandCharts || {});
   // Stored envelopes → display rows; each envelope is coerced against the
   // schema of ITS OWN command before flattening (multi-command runs).
-  // Live rows arrive already coerced from the console.
+  // Array json_responses (multiple records per server, e.g. the AD user list
+  // from get_pw_expiry_dates) expand into one row per element
+  // (metrics.envelopeRows).
   const rows = isLive
     ? (live.rows || [])
-    : (run?.results || []).map(env => {
+    : (run?.results || []).flatMap(env => {
       const command = env?.commandName || '';
-      return {
-        command,
-        platform: env?.server?.platform || '',
-        host: env?.server?.host || '',
-        serverId: env?.server?.name || '',
-        site: env?.server?.site || '',
-        status: env?._ssh_status === true,
-        error: env?._ssh_error || null,
-        metrics: coerceResult(fieldsFor(cc, command), env?.json_response || {})
-      };
+      const fields = fieldsFor(cc, command);
+      return envelopeRows(env).map(row => ({ ...row, metrics: coerceResult(fields, row.metrics || {}) }));
     });
   // Commands actually present in this run's results, in order of appearance —
   // options for the "Results by command" selector.

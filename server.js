@@ -361,7 +361,12 @@ function createSummarizeWriter(res, windowMs, totalExpected) {
     }
 
     const jr = result.json_response;
-    if (jr && typeof jr === 'object' && !Array.isArray(jr)) {
+    if (jr && Array.isArray(jr)) {
+      // Array output (multiple records per server, e.g. the AD user list from
+      // get_pw_expiry_dates) — keep the elements under `_items` so the UI can
+      // expand them into one row per record; metric-wise merging is impossible.
+      aggregate[command][platform][host].json_response['_items'] = jr;
+    } else if (jr && typeof jr === 'object' && !Array.isArray(jr)) {
       for (const metric of Object.keys(jr)) {
         aggregate[command][platform][host].json_response[metric] = jr[metric];
       }

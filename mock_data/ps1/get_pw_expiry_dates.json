@@ -1,0 +1,102 @@
+[
+    {
+        "UserName":  "09429492",
+        "DisplayName":  "David Cantú",
+        "Enabled":  true,
+        "PasswordNeverExpires":  false,
+        "PasswordLastSet":  "2026-11-11 13:04:33",
+        "PasswordExpires":  "2026-12-23 13:04:33",
+        "DaysUntilExpiry":  9,
+        "Expired":  false
+    },
+    {
+        "UserName":  "09372515",
+        "DisplayName":  "Jennifer Castillo",
+        "Enabled":  true,
+        "PasswordNeverExpires":  false,
+        "PasswordLastSet":  "2026-10-27 17:33:14",
+        "PasswordExpires":  "2026-12-08 17:33:14",
+        "DaysUntilExpiry":  -6,
+        "Expired":  true
+    },
+    {
+        "UserName":  "09405809",
+        "DisplayName":  "Jorge Metri",
+        "Enabled":  true,
+        "PasswordNeverExpires":  false,
+        "PasswordLastSet":  "2026-10-30 16:09:43",
+        "PasswordExpires":  "2026-12-11 16:09:43",
+        "DaysUntilExpiry":  -3,
+        "Expired":  true
+    },
+    {
+        "UserName":  "09428129",
+        "DisplayName":  "Leonardo Zárate",
+        "Enabled":  true,
+        "PasswordNeverExpires":  false,
+        "PasswordLastSet":  "2026-11-25 13:03:10",
+        "PasswordExpires":  "2027-01-06 13:03:10",
+        "DaysUntilExpiry":  23,
+        "Expired":  false
+    },
+    {
+        "UserName":  "09431942",
+        "DisplayName":  "Arisbeth Jimenez",
+        "Enabled":  true,
+        "PasswordNeverExpires":  false,
+        "PasswordLastSet":  "2026-10-27 18:17:43",
+        "PasswordExpires":  "2026-12-08 18:17:43",
+        "DaysUntilExpiry":  -6,
+        "Expired":  true
+    },
+    {
+        "UserName":  "09451711",
+        "DisplayName":  "Joseph Juanico",
+        "Enabled":  true,
+        "PasswordNeverExpires":  false,
+        "PasswordLastSet":  "2026-11-25 12:44:24",
+        "PasswordExpires":  "2027-01-06 12:44:24",
+        "DaysUntilExpiry":  23,
+        "Expired":  false
+    },
+    {
+        "UserName":  "09456917",
+        "DisplayName":  "Emmanuel Gil",
+        "Enabled":  true,
+        "PasswordNeverExpires":  false,
+        "PasswordLastSet":  "2025-12-17 16:59:11",
+        "PasswordExpires":  "2026-01-28 16:59:11",
+        "DaysUntilExpiry":  -320,
+        "Expired":  true
+    },
+    {
+        "UserName":  "09464925",
+        "DisplayName":  "Daniel Juanico",
+        "Enabled":  true,
+        "PasswordNeverExpires":  false,
+        "PasswordLastSet":  "2025-12-17 17:00:10",
+        "PasswordExpires":  "2026-01-28 17:00:10",
+        "DaysUntilExpiry":  -320,
+        "Expired":  true
+    },
+    {
+        "UserName":  "09465443",
+        "DisplayName":  "Manuel Zárate",
+        "Enabled":  true,
+        "PasswordNeverExpires":  false,
+        "PasswordLastSet":  "2026-11-13 13:39:50",
+        "PasswordExpires":  "2026-12-25 13:39:50",
+        "DaysUntilExpiry":  11,
+        "Expired":  false
+    },
+    {
+        "UserName":  "09489690",
+        "DisplayName":  "ERROR",
+        "Enabled":  null,
+        "PasswordNeverExpires":  null,
+        "PasswordLastSet":  null,
+        "PasswordExpires":  "User not found or error: Cannot find an object with identity: \u002709489690\u0027 under: \u0027DC=ffa,\nDC=pep,DC=pvt\u0027.",
+        "DaysUntilExpiry":  null,
+        "Expired":  null
+    }
+]

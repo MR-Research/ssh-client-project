@@ -106,32 +106,69 @@ export function flattenSnapshot(snapshot) {
       if (!hosts || typeof hosts !== 'object') continue;
       for (const [host, leaf] of Object.entries(hosts)) {
         if (!leaf || typeof leaf !== 'object') continue;
-        rows.push({
-          command,
-          platform,
-          host,
-          site: leaf.site || '',
-          status: leaf._ssh_status === true,
-          error: leaf._ssh_error || null,
-          metrics: (leaf.json_response && typeof leaf.json_response === 'object') ? leaf.json_response : {}
-        });
+        rows.push(...leafRows(command, platform, host, leaf));
       }
     }
   }
   return rows;
 }
 
+/**
+ * Human label for an expanded array-item row — the element's own identity
+ * field when it has one (AD lists: DisplayName/UserName, hosts: Hostname).
+ */
+function itemLabel(o) {
+  return o.DisplayName || o.UserName || o.Hostname || o.Name || null;
+}
+
+/**
+ * Expand ONE stream/stored envelope into 1..n display rows. A json_response
+ * that is a JSON ARRAY (e.g. the AD user list from get_pw_expiry_dates —
+ * multiple records per server) becomes one row per object element, each
+ * carrying `itemIndex` and a preferred `label`; the summarize wire form wraps
+ * such arrays under `_items` (see server.js createSummarizeWriter), which is
+ * also expanded here. Object output stays a single row — exact previous
+ * behaviour.
+ */
+export function envelopeRows(env) {
+  const base = {
+    command: env.commandName || env.command || '',
+    platform: (env.server && env.server.platform) || env.platform || '',
+    host: (env.server && env.server.host) || env.host || '',
+    site: (env.server && env.server.site) || env.site || '',
+    serverId: (env.server && env.server.name) || env.serverId || '',
+    status: env._ssh_status === true,
+    error: env._ssh_error || null
+  };
+  const jr = env.json_response;
+  const items = Array.isArray(jr) ? jr : (jr && Array.isArray(jr._items) ? jr._items : null);
+  if (items) {
+    const objs = items.filter(o => o && typeof o === 'object');
+    if (objs.length) {
+      return objs.map((o, i) => ({ ...base, metrics: o, itemIndex: i, label: itemLabel(o) }));
+    }
+    return [{ ...base, metrics: {} }];
+  }
+  return [{ ...base, metrics: (jr && typeof jr === 'object') ? jr : {} }];
+}
+
+/** Same expansion for a summarize-snapshot leaf { site, _ssh_status, _ssh_error, json_response }. */
+export function leafRows(command, platform, host, leaf) {
+  if (!leaf || typeof leaf !== 'object') return [];
+  return envelopeRows({
+    command,
+    platform,
+    host,
+    site: leaf.site || '',
+    _ssh_status: leaf._ssh_status,
+    _ssh_error: leaf._ssh_error,
+    json_response: leaf.json_response
+  });
+}
+
 /** Flatten raw stream envelopes into display rows (same shape as flattenSnapshot rows). */
 export function flattenEnvelopes(envelopes) {
-  return (envelopes || []).map(env => ({
-    command: env.commandName || '',
-    platform: (env.server && env.server.platform) || '',
-    host: (env.server && env.server.host) || '',
-    site: (env.server && env.server.site) || '',
-    status: env._ssh_status === true,
-    error: env._ssh_error || null,
-    metrics: (env.json_response && typeof env.json_response === 'object') ? env.json_response : {}
-  }));
+  return (envelopes || []).flatMap(env => envelopeRows(env));
 }
 
 /** Convenience getters over a row's metrics map (coerced values assumed). */

@@ -128,7 +128,7 @@ describe('API endpoints', () => {
     const json = JSON.parse(body);
     expect(json.commandCharts).toBeDefined();
     expect(typeof json.commandCharts).toBe('object');
-    const VALID = new Set(['barplot', 'scatter', 'pie', '']);
+    const VALID = new Set(['barplot', 'scatter', 'pie', 'calendar', '']);
     Object.values(json.commandCharts).forEach(schema => {
       expect(typeof schema).toBe('object');
       expect(VALID.has(schema.chart_type)).toBe(true);
