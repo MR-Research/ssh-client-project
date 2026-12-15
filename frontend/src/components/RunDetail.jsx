@@ -4,8 +4,13 @@
 //   • STORED runs — the pre-existing /runs hash-routed view (useRunHash,
 //     `GET /api/results/:id`): breadcrumb + mono run id + status badge,
 //     compact KPI card row (manifest counters + summarizeRows averages),
-//     ChartHost row, GenericResultsTable ("Results by command" selector
-//     drives its all/pinned mode), and a small Leaflet map thumbnail.
+//     GenericResultsTable card ABOVE the ChartHost card (R4 item 9 layout);
+//     the "Results by command" selector filters BOTH panels — pinned mode
+//     shows one command's table + that command's per-field chart, unpinned
+//     mode ("All commands") shows the full table + the summary quartet
+//     donut (R4 item 9; live mode unified the same way).
+//     /runs#run/<id> default (unpinned) behaviour is summary-donut + full
+//     table; pinning a command switches the chart to field mode.
 //     /runs#run/<id> behaviour is UNCHANGED (no `dashboard`/`live` props
 //     there → the stored code path runs exactly as before).
 //
@@ -31,7 +36,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { discover, getRun, listRuns } from '../lib/api';
 import { coerceResult, fieldsFor } from '../lib/schema';
-import { summarizeRows, formatUptime, formatDurationSeconds, envelopeRows } from '../lib/metrics';
+import { summarizeRows, formatUptime, formatDurationSeconds, envelopeRows, filterRowsByCommand } from '../lib/metrics';
+import { summaryQuartet } from '../lib/chart-summary';
 import { useRunHash } from '../lib/use-hash-route';
 import ChartHost from './ChartHost.jsx';
 import GenericResultsTable from './GenericResultsTable.jsx';
@@ -187,8 +193,12 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
       return envelopeRows(env).map(row => ({ ...row, metrics: coerceResult(fields, row.metrics || {}) }));
     });
   // Commands actually present in this run's results, in order of appearance —
-  // options for the "Results by command" selector.
+  // options for the "Results by command" selector (from UNFILTERED rows:
+  // pinning must not remove the other options — R4 item 8).
   const presentCommands = [...new Set(rows.map(r => r.command).filter(Boolean))];
+  // R4 item 8: the pinned command filters the table's rows (the component
+  // filters too, belt-and-braces — filterRowsByCommand is idempotent).
+  const tableRows = filterRowsByCommand(rows, pinnedCmd);
 
   const m = isLive ? null : run?.manifest;
   const sum = summarizeRows(rows);
@@ -196,6 +206,21 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
   const chartCmd = chartCmdRaw && chartCmdRaw !== 'all'
     ? chartCmdRaw
     : rows[0]?.command || disc?.availableCommands?.[0] || '';
+  // R4 item 9 — the unified selector drives BOTH panels: the chart follows
+  // the pinned command when set, else the run's primary command; the chart
+  // panel's MODE is what changes — pinned → per-field chart, unpinned →
+  // summary quartet donut (all commands).
+  const activeCmd = pinnedCmd || chartCmd;
+  const chartMode = pinnedCmd ? 'field' : 'summary';
+  const chartRows = pinnedCmd ? tableRows : rows;
+  // R4 item 9 — summary quartet from the existing manifest/sum values;
+  // live runs have no `expected` (null → dropped from the donut).
+  const summary = summaryQuartet({
+    expected: isLive ? null : (m?.expected ?? sum.total),
+    received: isLive ? sum.total : (m?.received ?? sum.total),
+    succeeded: isLive ? sum.succeeded : (m?.succeeded ?? sum.succeeded),
+    failed: isLive ? sum.failed : (m?.failed ?? sum.failed)
+  });
   const siteNames = [...new Set(rows.map(r => r.site).filter(Boolean))];
   const duration = isLive
     ? (live.startedAt
@@ -284,29 +309,15 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
               ))}
             </div>
 
-            {/* Chart row (plot-type chips + ApexCharts per chart_type) */}
-            <div className="dash-card mb-3">
-              <div className="dash-card-head">
-                <span className="dash-card-title">Results Chart</span>
-                <span className="dash-card-meta">
-                  {isLive
-                    ? `live console run · command: ${chartCmd || '—'}`
-                    : `${m?.endpoint || ''} · command: ${m?.query?.commandName || 'all'}`}
-                </span>
-              </div>
-              <div className="px-3 pb-3">
-                <ChartHost rows={rows} commandName={chartCmd} commandCharts={cc} height={300} />
-              </div>
-            </div>
-
-            {/* Results table (GenericResultsTable): mode ALL when the
-                "Results by command" selector is on All commands, mode PINNED
-                (one column per declared field of the picked command) otherwise. */}
+            {/* R4 item 9 — the Results Table card sits ABOVE the chart card,
+                and the "Results by command" selector is the UNIFIED filter:
+                ALL (unpinned) → full table + summary donut; PINNED → that
+                command's table rows + that command's per-field chart. */}
             <div className="dash-card mb-3">
               <div className="dash-card-head">
                 <span className="dash-card-title">Results Table</span>
                 <span className="dash-card-meta">
-                  {rows.length} row(s) · {isLive ? 'live — updates as the stream delivers' : 'frozen snapshot from results.ndjson'}
+                  {tableRows.length} row(s){pinnedCmd ? ` of ${rows.length}` : ''} · {isLive ? 'live — updates as the stream delivers' : 'frozen snapshot from results.ndjson'}
                 </span>
               </div>
               <div className="d-flex align-items-center gap-2 px-3 pb-2">
@@ -326,12 +337,37 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
               <div className="px-3 pb-3">
                 <div className="overflow-auto" style={{ maxHeight: 340, contain: 'paint' }}>
                   <GenericResultsTable
-                    rows={rows}
+                    rows={tableRows}
                     commandCharts={cc}
                     pinnedCommand={pinnedCmd || null}
                     showUpdated={false}
                   />
                 </div>
+              </div>
+            </div>
+
+            {/* Chart row — R4-a per-field chart_type renderers + R4 item 9:
+                unpinned → summary quartet donut, pinned → per-field chart
+                of the pinned command (mode/summary props on ChartHost). */}
+            <div className="dash-card mb-3">
+              <div className="dash-card-head">
+                <span className="dash-card-title">Results Chart</span>
+                <span className="dash-card-meta">
+                  {isLive
+                    ? `live console run · command: ${activeCmd || '—'}`
+                    : `${m?.endpoint || ''} · command: ${activeCmd || '—'}`}
+                  {pinnedCmd ? '' : ' · summary view (all commands)'}
+                </span>
+              </div>
+              <div className="px-3 pb-3">
+                <ChartHost
+                  rows={chartRows}
+                  commandName={activeCmd}
+                  commandCharts={cc}
+                  height={300}
+                  mode={chartMode}
+                  summary={summary}
+                />
               </div>
             </div>
 

@@ -5,6 +5,8 @@
  * prod: frontend/server.js) → no CORS, identical island behavior everywhere.
  */
 
+import { selectionLabel, selectionQuery } from './selection';
+
 const BASE = (import.meta.env && import.meta.env.PUBLIC_API_BASE) || '/api';
 
 const qs = (params) => {
@@ -50,6 +52,23 @@ export function runUrl(scope, { commandName = 'all', summarize = true } = {}) {
   }
   const query = qs({ format: 'json', commandName, summarize: summarize ? 'true' : undefined });
   return { url: path + query, label };
+}
+
+/**
+ * Round-4 (item 12, contract R4-b): build a `/run` URL for a selection
+ * object { commands: [], sites: [], servers: [] } from the frontend mirror
+ * of lib/selection.js. Facet CSV rules follow selectionQuery (empty facets
+ * omitted; empty selection = "run everything"); `summarize` is added on top
+ * (selectionQuery is facet-only by design). Label via selectionLabel.
+ * Returns { url, label }.
+ */
+export function runSelectionUrl(selection, { summarize = true } = {}) {
+  const sel = selection || { commands: [], sites: [], servers: [] };
+  const facetQuery = selectionQuery(sel); // '' when every facet is empty
+  const query = facetQuery
+    ? facetQuery.slice(1) + (summarize ? '&summarize=true' : '')
+    : 'format=json' + (summarize ? '&summarize=true' : '');
+  return { url: `${BASE}/run?${query}`, label: selectionLabel(sel) };
 }
 
 /** Client-side commandName pre-validation mirroring the backend (avoids 500s).

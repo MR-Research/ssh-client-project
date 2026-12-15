@@ -207,6 +207,10 @@ const results = require('./lib/results');
 const schemaLib = require('./lib/schema');
 const selectionLib = require('./lib/selection');
 const decodeLib = require('./lib/decode');
+// R4-c: auth + share (env-sensitive modules — loaded after the dotenv call
+// above so USERS_FILE / AUTH_SECRET / AUTH_* apply)
+const authLib = require('./lib/auth');
+const shareLib = require('./lib/share');
 command_list = scriptLib.buildCommandList(commandsConfig);
 
 /**
@@ -537,6 +541,23 @@ function connectAndExecute(server, command, writeNDJSON, commandName, commandLis
 
 // Express app
 const app = express();
+
+// R4-c: scoped JSON body parsing for /auth/* only (the POST /run route
+// already carries its own scoped express.json — no global body parser).
+app.use('/auth', express.json());
+
+// R4-c: auth guard — protects EVERY route except /public/* (token-based
+// access, cookieless by design), /auth/login and /auth/status. /auth/logout
+// is tolerant: even an expired/invalid cookie reaches the handler so a
+// session can always be cleared (req.user is null there).
+// States: open-legacy passthrough when auth is not engaged (no users file,
+// no AUTH_SECRET); 503 auth_not_configured when engaged-but-missing;
+// 503 auth_misconfigured when the store/secret is broken; otherwise a valid
+// cookie sets req.user, anything else 401s.
+app.use(authLib.requireAuth({
+  exemptPaths: ['/auth/login', '/auth/status'],
+  tolerantPaths: ['/auth/logout']
+}));
 
 // Root endpoint
 app.get('/', (req, res) => {
@@ -1119,6 +1140,118 @@ app.get('/results/:id', (req, res) => {
   res.json({ success: true, manifest: run.manifest, results: run.results });
 });
 
+// ── R4-c: auth routes ────────────────────────────────────────────────────
+
+function authNotConfiguredBody() {
+  return {
+    success: false,
+    code: 'auth_not_configured',
+    message: `${path.basename(authLib.USERS_FILE)} not found — run: npm run add-user <username>`
+  };
+}
+
+// POST /auth/login {username, password}
+//   200 {success, user:{username, displayName, role}} + Set-Cookie
+//   401 invalid_credentials — IDENTICAL body for unknown user AND wrong
+//       password (anti-enumeration; dummy scrypt round on unknown users)
+//   503 auth_not_configured / auth_misconfigured
+app.post('/auth/login', (req, res) => {
+  const st = authLib.authState();
+  if (st.state === 'not_configured' || st.state === 'disabled') {
+    return res.status(503).json(authNotConfiguredBody());
+  }
+  if (st.state === 'misconfigured') {
+    return res.status(503).json({ success: false, code: 'auth_misconfigured', message: `Authentication is misconfigured — ${st.error}` });
+  }
+  const body = (req.body && typeof req.body === 'object') ? req.body : {};
+  const { username, password } = body;
+  if (typeof username !== 'string' || typeof password !== 'string' ||
+      !authLib.verifyCredentials(username, password)) {
+    return res.status(401).json({ success: false, code: 'invalid_credentials', message: 'Invalid username or password' });
+  }
+  const user = st.users.find(u => u.username === username);
+  const token = authLib.issueToken({ u: user.username, r: user.role });
+  res.setHeader('Set-Cookie', authLib.cookieValue(token, authLib.TTL_HOURS * 3600));
+  res.status(200).json({
+    success: true,
+    user: { username: user.username, displayName: user.displayName !== undefined ? user.displayName : null, role: user.role || 'user' }
+  });
+});
+
+// POST /auth/logout — tolerant: clears the cookie and returns 200 even when
+// the presented cookie is expired/invalid (logout must always work).
+app.post('/auth/logout', (req, res) => {
+  res.setHeader('Set-Cookie', authLib.clearCookie());
+  res.status(200).json({ success: true });
+});
+
+// GET /auth/status?format=json — always 200 when auth is configured
+// {success, authenticated, user|null}; 503 when not configured/misconfigured.
+app.get('/auth/status', (req, res) => {
+  if (!requireJsonFormat(req, res)) return;
+  const st = authLib.authState();
+  if (st.state === 'misconfigured') {
+    return res.status(503).json({ success: false, code: 'auth_misconfigured', message: `Authentication is misconfigured — ${st.error}` });
+  }
+  if (st.state !== 'ok') return res.status(503).json(authNotConfiguredBody());
+  if (req.user) return res.json({ success: true, authenticated: true, user: req.user });
+  res.json({ success: true, authenticated: false, user: null });
+});
+
+// ── R4-c: run sharing (auth-gated) ───────────────────────────────────────
+// POST   /results/:id/share?format=json → mint (idempotent) or re-mint after
+//        revocation: 200 {success, token, sharePath:'/runs#/<token>'} | 404
+// DELETE /results/:id/share?format=json → revoke: 200 {success:true} | 404
+// GET    /results/:id/share?format=json → 200 {success, token|null, revoked}
+app.post('/results/:id/share', (req, res) => {
+  if (!requireJsonFormat(req, res)) return;
+  const run = results.loadRun(req.params.id);
+  if (!run) return res.status(404).json({ success: false, message: 'Run not found' });
+  let token;
+  try { token = shareLib.create(req.params.id); } catch (e) {
+    return res.status(400).json({ success: false, message: e.message });
+  }
+  res.json({ success: true, token, sharePath: `/runs#${token}` });
+});
+
+app.delete('/results/:id/share', (req, res) => {
+  if (!requireJsonFormat(req, res)) return;
+  const run = results.loadRun(req.params.id);
+  if (!run) return res.status(404).json({ success: false, message: 'Run not found' });
+  shareLib.revokeForRun(req.params.id);
+  res.json({ success: true });
+});
+
+app.get('/results/:id/share', (req, res) => {
+  if (!requireJsonFormat(req, res)) return;
+  const run = results.loadRun(req.params.id);
+  if (!run) return res.status(404).json({ success: false, message: 'Run not found' });
+  const found = shareLib.lookup(req.params.id);
+  res.json({ success: true, token: found.token, revoked: found.revoked });
+});
+
+// ── R4-c: public share view (NO auth — the token IS the access) ──────────
+// GET /public/results/:token → 200 {success, manifest, results, commandCharts}
+//   commandCharts is resolved server-side at request time via
+//   buildSchemas(commandsConfig, <commands present in the run>) so the public
+//   view renders tables + charts identically to the authenticated view;
+//   a run with no recorded envelopes falls back to all configured commands.
+//   404 {success:false, message:'Run not found or share link revoked'}
+// The token rides in the URL hash on the frontend (/runs#/<token>), so it
+// never appears in the request path or access logs.
+app.get('/public/results/:token', (req, res) => {
+  const runId = shareLib.get(req.params.token);
+  if (!runId) return res.status(404).json({ success: false, message: 'Run not found or share link revoked' });
+  const run = results.loadRun(runId);
+  if (!run) return res.status(404).json({ success: false, message: 'Run not found or share link revoked' });
+  const commandsPresent = [...new Set(run.results.map(r => r && r.commandName).filter(c => typeof c === 'string' && c !== ''))];
+  const commandCharts = schemaLib.buildSchemas(
+    commandsConfig,
+    commandsPresent.length > 0 ? commandsPresent : scriptLib.listCommandNames(command_list)
+  );
+  res.json({ success: true, manifest: run.manifest, results: run.results, commandCharts });
+});
+
 // Start server only when run directly (testable: require('./server') gets app without starting)
 const PORT = process.env.PORT || 3000;
 
@@ -1127,6 +1260,10 @@ const PORT = process.env.PORT || 3000;
  */
 function startServer() {
   results.pruneRuns();
+  // R4-c fail-fast: a users file present with a missing/short AUTH_SECRET —
+  // or a store that fails validation (plaintext password / malformed entry)
+  // — refuses to boot with a clear message instead of serving traffic.
+  authLib.checkBootConfig();
   app.listen(PORT, () => {
     console.log(`Express.js API server running on port ${PORT}`);
     if (mockMode) {
@@ -1154,4 +1291,4 @@ function parseNDJSONWire(raw) {
 
 if (require.main === module) startServer();
 
-module.exports = { app, startServer, loadScripts: () => {}, getCommandList, connectAndExecute, createNDJSONWriter, createSummarizeWriter, requireJsonFormat, commandsConfig, summarizeWindowMs, getState: () => ({ allServers, totalSites, siteList, command_list, convertToJson, queueLength, serverQueueLength, mockMode, summarizeWindowMs, activeConnections: activeClients.size }), MOCK_ERROR_RE, parseNDJSONWire, getMockErrors: () => mockErrors, getMockSuccessKeys: () => Object.keys(mockSuccessRaw), results, runHandler, decodeSshBytes: decodeLib.decodeSshBytes, stripBom: decodeLib.stripBom, finalizeOutput };
+module.exports = { app, startServer, loadScripts: () => {}, getCommandList, connectAndExecute, createNDJSONWriter, createSummarizeWriter, requireJsonFormat, commandsConfig, summarizeWindowMs, getState: () => ({ allServers, totalSites, siteList, command_list, convertToJson, queueLength, serverQueueLength, mockMode, summarizeWindowMs, activeConnections: activeClients.size }), MOCK_ERROR_RE, parseNDJSONWire, getMockErrors: () => mockErrors, getMockSuccessKeys: () => Object.keys(mockSuccessRaw), results, auth: authLib, share: shareLib, runHandler, decodeSshBytes: decodeLib.decodeSshBytes, stripBom: decodeLib.stripBom, finalizeOutput };

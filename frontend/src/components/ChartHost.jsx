@@ -1,19 +1,31 @@
 // ChartHost — the one chart panel used everywhere results are visualized
 // (Run Detail row on the main dashboard, Run Detail panel on /runs).
-// Picks each plot PER FIELD — C2 (Round-3 item 6): field chart_type →
-// command-level chart_type → 'barplot' (via chartTypeFor(cc, cmd, field);
-// GET / → commandCharts) — and shows the STYLE.md §6 plot-type chips: the
-// active chip is the field's resolved type, the others PREVIEW that
-// renderer on the current data (clicking a chip is a local override; it does
-// not change the schema). All renders are ApexCharts (themed per STYLE.md §4
-// via theme.js).
+// Picks each plot PER FIELD (R4-a): the field's resolved chart_type —
+// `field.chart_type ?? 'barplot'` (via chartTypeFor(cc, cmd, field);
+// GET / → commandCharts). The Round-3 plot-type PREVIEW chips are GONE —
+// command-level chart_type was removed from the schemas, so the per-field
+// type renders directly, no override. R4 item 9 adds a second mode:
+//   • mode 'field' (default, pinned command): per-field rendering below.
+//   • mode 'summary' (unpinned / "All commands"): a quartet donut built
+//     from the { expected, received, succeeded, failed } `summary` prop
+//     (chart-summary.js) — the field <select> is hidden; explicit react-
+//     apexcharts v2 gotchas: top-level type="pie" + height props, remount
+//     key `summary:${JSON.stringify(summary)}` (values in the key force a
+//     clean remount on every counter change).
+// R4 item 7: a barplot field with fieldsDetailed `grouping_var` renders a
+// GROUPED barplot — categories are the target's values (reserved row tokens
+// site/server/platform/os, or a sibling metric field coerced via its declared
+// type; missing → '—'), y = per-category grouping_agg ('sum' default |
+// 'mean'); tooltip "<category>: <agg> (<n> servers)"; no bucket with numbers
+// → plain per-row barplot. Remount key appends `:g:<var>:<agg>`.
+// R4 item 6: `hidden` fields are excluded from the field <select>.
 //
 // Schema-type renderers (type system: percentage/number/duration/datetime/
 // date/time/categorical/binary):
 //   percentage/number → bar / scatter / pie per the FIELD's resolved
-//     chart_type (C2; command-level value is only the fallback)
-//     (percentage axes 0–100 with % ticks; pie keeps the share-of-total
-//     numeric pair, e.g. Disk Used/Free, else the ok/failed split)
+//     chart_type (percentage axes 0–100 with % ticks; pie keeps the
+//     share-of-total numeric pair, e.g. Disk Used/Free, else the ok/failed
+//     split)
 //   duration          → C3 (Round-3 item 7): values are elapsed SECONDS —
 //     vertical bar, x-axis = server name, y-axis = seconds, with a unit
 //     summarisation selector on the card (Auto | s | min | hr | day | yr):
@@ -21,15 +33,11 @@
 //     by the unit factor and the axis title carries the unit
 //     ("Uptime (s) (days)"); ticks are human-readable ("127d 3h")
 //   datetime/date/time → scatter on an ApexCharts xaxis.type 'datetime' axis
-//   chart_type 'calendar' (any date-ish field) → CalendarWidget month grid:
-//     every parseable date/datetime in the field lands on a day cell; each
-//     entry exports a one-event .ics ("Update password") for the OS-native
-//     calendar handler (frontend/src/lib/ics.js)
+//   chart_type 'calendar' (any date-ish field) → CalendarWidget month grid
+//     (prop pass-through unchanged)
 //   categorical       → value-count histogram; enum-declared values are always
 //     present (count 0 when absent), out-of-enum observations flagged
 //   binary            → true/false donut
-// The §6 chips only preview for percentage/number fields — a field's
-// schema type takes over the renderer, so chips are hidden there.
 //
 // react-apexcharts v2: the wrapper's top-level `type` prop (default 'line')
 // deep-merges ON TOP of options and clobbers options.chart.type — so every
@@ -37,7 +45,8 @@
 // line charts (and v8 throws for flat number series on a line → blank).
 // Round-2 proof: instance reuse across type changes corrupts charts (stale
 // datetime series on a categorical axis → "invalid Date format"), so every
-// chart is keyed by renderer + resolved chart type + field (+ command).
+// chart is keyed by renderer + resolved chart type + field (+ command)
+// (+ `:g:<var>:<agg>` for grouped barplots).
 //
 // `disabled` (opt-in, main-dashboard Run Detail row only): controls render
 // disabled/muted and the chart area shows an empty-state placeholder. The
@@ -48,14 +57,32 @@
 import { useEffect, useMemo, useState } from 'react';
 import ReactApexChart from 'react-apexcharts';
 import CalendarWidget from './CalendarWidget.jsx';
-import { chartTypeFor, coerceValue, fieldsFor, fieldType, fieldEnum, enumsFor } from '../lib/schema';
+import { chartTypeFor, coerceValue, fieldHidden, fieldsFor, fieldType, fieldEnum, enumsFor, fieldsDetailedFor } from '../lib/schema';
 import { parseNumeric, DURATION_UNIT_FACTORS, autoDurationUnit, formatDurationSeconds } from '../lib/metrics';
+import { summaryPieSpec } from '../lib/chart-summary';
 import { apexOptions, PALETTE, ERROR_COLOR, GRID_COLOR } from '../lib/theme';
 
-const TYPES = ['barplot', 'scatter', 'pie'];
-
-/** Field-selector plot-type markers (C2): the resolved per-field chart type. */
+/** Field-selector plot-type markers: the resolved per-field chart type. */
 const CHART_TYPE_META = { barplot: '📊 barplot', scatter: '📈 scatter', pie: '🥧 pie', calendar: '🗓 calendar' };
+
+/** R4 item 7 — reserved grouping_var row tokens → row metadata. */
+const GROUPING_ROW_TOKENS = {
+  site: row => row.site,
+  server: row => row.serverId || row.host,
+  platform: row => row.platform,
+  os: row => row.platform
+};
+
+/** Category value for a grouping_var target: reserved tokens read row
+ *  metadata; sibling metric fields coerce via the target's declared type
+ *  then String(). Missing/empty → '' (bucketed under '—' by the caller —
+ *  the row is never skipped). */
+function groupCategoryValue(row, target, fields) {
+  const extract = GROUPING_ROW_TOKENS[target];
+  const raw = extract ? extract(row) : (row && row.metrics ? row.metrics[target] : undefined);
+  if (raw === null || raw === undefined || raw === '') return '';
+  return String(coerceValue(raw, extract ? '' : fieldType(fields, target)));
+}
 
 const toNum = v => {
   const n = typeof v === 'number' ? v : parseNumeric(v);
@@ -104,10 +131,11 @@ const TYPE_META = {
   binary: { label: '◐ binary', chips: false }
 };
 
-/** Chartable fields: the schema-declared chartable set (declaration order),
- *  else auto-detected numeric metrics for commands without a fields map. */
+/** Chartable fields: the schema-declared chartable set MINUS R4-a `hidden`
+ *  fields (declaration order); else auto-detected numeric metrics for
+ *  commands without a fields map (auto-detect branch unchanged). */
 function chartableFieldsOf(rows, fields) {
-  const declared = Object.keys(fields).filter(k => TYPE_META[fieldType(fields, k)]);
+  const declared = Object.keys(fields).filter(k => !fieldHidden(fields, k) && TYPE_META[fieldType(fields, k)]);
   if (declared.length) return declared;
   const keys = new Set();
   rows.forEach(r => Object.keys(r.metrics || {}).forEach(k => keys.add(k)));
@@ -116,10 +144,11 @@ function chartableFieldsOf(rows, fields) {
 
 export default function ChartHost({
   rows = [], commandName = '', commandCharts = {},
-  height = 280, disabled = false, discoveryError = null
+  height = 280, disabled = false, discoveryError = null,
+  mode = 'field', summary = null
 }) {
-  // Legacy command-level type (C2 fallback source / chips default context).
-  const configured = chartTypeFor(commandCharts, commandName) || 'barplot';
+  // R4-a: no command-level chart_type remains — the per-field resolved type
+  // (field.chart_type ?? 'barplot') IS the plot type.
   const fields = fieldsFor(commandCharts, commandName);
   const enums = enumsFor(commandCharts, commandName);
   const fieldOptions = useMemo(
@@ -127,14 +156,11 @@ export default function ChartHost({
     [fields, commandName, rows.map(r => Object.keys(r.metrics || {}).sort().join('\u0000')).join('\u0001')]
   );
 
-  // Chip selection is a PREVIEW override only — null = "use the field's
-  // resolved plot type (C2: field chart_type → command → 'barplot')".
-  const [active, setActive] = useState(null);
   const [field, setField] = useState('');
   const [durUnit, setDurUnit] = useState('auto'); // C3 duration unit selector
 
-  // Command (schema) changes → back to per-field resolution, reset unit pick.
-  useEffect(() => { setActive(null); setDurUnit('auto'); }, [configured, commandName]);
+  // Command changes → reset the unit pick (per-field resolution is stateless).
+  useEffect(() => { setDurUnit('auto'); }, [commandName]);
   // Never leave an empty-looking select: keep the selection if still valid,
   // otherwise default to the FIRST chartable field. (No data → disabled
   // "— no fields yet —" placeholder is rendered instead.)
@@ -144,29 +170,72 @@ export default function ChartHost({
 
   const selType = fieldType(fields, field);
   const selEnum = fieldEnum(fields, field, enums);
-  // C2: the selected field's resolved plot type (always a valid type).
+  // The selected field's resolved plot type (R4-a: field chart_type ??
+  // 'barplot' — always a valid type).
   const resolved = field ? chartTypeFor(commandCharts, commandName, field) : '';
   const labels = rows.map((r, i) => r.serverId || r.host || r.site || `row ${i + 1}`);
   const values = rows.map(r => toNum(r.metrics[field]));
 
-  // Which renderer owns the selected field: schema type takes precedence;
-  // the §6 chips (barplot/scatter/pie) apply to percentage/number fields,
-  // whose default is now the PER-FIELD resolved type (C2).
   // Which renderer owns the selected field: the 'calendar' chart_type owns
-  // date/datetime visualisation regardless of chips; otherwise schema type
-  // takes precedence, and the §6 chips (barplot/scatter/pie) apply to
-  // percentage/number fields, whose default is the PER-FIELD type (C2).
+  // date/datetime visualisation; otherwise schema type takes precedence, and
+  // the per-field resolved chart_type applies to percentage/number fields.
   let renderer;
   if (field && resolved === 'calendar') renderer = 'calendar';
-  else if (field && !TYPE_META[selType]) renderer = active || resolved || 'barplot';
+  else if (field && !TYPE_META[selType]) renderer = resolved || 'barplot';
   else if (selType === 'categorical') renderer = resolved === 'pie' ? 'catpie' : 'categorical';
   else if (selType === 'binary') renderer = 'binary';
   else if (selType === 'duration') renderer = 'durbar';
   else if (selType === 'datetime' || selType === 'date' || selType === 'time') renderer = 'timeaxis';
-  else renderer = active || resolved || 'barplot';
+  else renderer = resolved || 'barplot';
+
+  // R4 item 7: populated when the selected barplot field carries a valid
+  // grouping_var (fieldsDetailed) — feeds the meta line.
+  let groupMeta = null;
 
   let chart;
-  if (!rows.length) {
+  if (mode === 'summary') {
+    // R4 item 9 — FIRST branch (after all hooks, before the empty-data
+    // branches): quartet donut. Explicit react-apexcharts v2 props
+    // (type="pie" + height); values in the key force a clean remount on
+    // every counter change.
+    const spec = summaryPieSpec(summary);
+    if (!summary || spec.empty) {
+      chart = (
+        <div className="p-3 text-secondary small" style={{ minHeight: Math.max(140, height - 90) }} aria-live="polite">
+          No results yet — the summary donut fills in as the run completes.
+        </div>
+      );
+    } else {
+      chart = (
+        <ReactApexChart
+          key={`summary:${JSON.stringify(summary)}`}
+          height={height}
+          type="pie"
+          options={{
+            ...apexOptions({ type: 'pie', height, colors: spec.colors }),
+            stroke: { width: 0 },
+            legend: { position: 'right', fontSize: 11 },
+            labels: spec.labels,
+            plotOptions: {
+              pie: {
+                donut: {
+                  size: '74%',
+                  labels: {
+                    show: true,
+                    total: { show: true, label: 'servers', fontSize: '11px' },
+                    fontSize: '16px', color: '#343a40'
+                  }
+                }
+              }
+            },
+            tooltip: { theme: 'light' }
+          }}
+          series={spec.series}
+          width="100%"
+        />
+      );
+    }
+  } else if (!rows.length) {
     if (discoveryError) {
       chart = (
         <div
@@ -403,7 +472,12 @@ export default function ChartHost({
     );
   } else if (renderer === 'barplot') {
     const isPct = selType === 'percentage';
-    chart = (
+    // R4 item 7 — the field's declared grouping (frozen R4-a wire shape):
+    // fieldsDetailed carries grouping_var/grouping_agg iff validly declared.
+    const grp = fieldsDetailedFor(commandCharts, commandName)[field] || {};
+    const gv = grp.grouping_var;
+    const ga = gv ? (grp.grouping_agg || 'sum') : '';
+    const plainBar = (
       <ReactApexChart
               height={height}
         key={`barplot:${resolved}:${field}:${commandName}`}
@@ -424,10 +498,73 @@ export default function ChartHost({
             y: isPct ? { formatter: v => `${v}%` } : { formatter: v => (v == null ? '—' : v) }
           }
         }}
-        series={[{ name: field || 'value', data: values }] }
+        series={[{ name: field || 'value', data: values }]}
         width="100%"
       />
     );
+    if (!gv) {
+      chart = plainBar;
+    } else {
+      // Grouped barplot: buckets Map<category, values[]> in insertion
+      // order; missing category values group under '—' (rows are never
+      // skipped); per-bucket grouping_agg ('sum' default | 'mean').
+      const buckets = new Map();
+      let numericTotal = 0;
+      rows.forEach(r => {
+        const cat = groupCategoryValue(r, gv, fields) || '—';
+        const v = toNum(r.metrics[field]);
+        if (v != null && Number.isFinite(v)) numericTotal += 1;
+        if (!buckets.has(cat)) buckets.set(cat, []);
+        buckets.get(cat).push(v);
+      });
+      // Client guard: no bucket yielded a number → plain per-row barplot.
+      if (!numericTotal) {
+        chart = plainBar;
+      } else {
+        const categories = [...buckets.keys()];
+        const counts = [];
+        const groupedData = [];
+        buckets.forEach(vals => {
+          const nums = vals.filter(v => v != null && Number.isFinite(v));
+          counts.push(nums.length);
+          const total = nums.reduce((a, b) => a + b, 0);
+          const agg = ga === 'mean' ? (nums.length ? total / nums.length : null) : (nums.length ? total : null);
+          groupedData.push(agg == null ? null : Math.round(agg * 100) / 100);
+        });
+        chart = (
+          <ReactApexChart
+            height={height}
+            key={`barplot:${resolved}:${field}:${commandName}:g:${gv}:${ga}`}
+            type="bar"
+            options={{
+              ...apexOptions({ type: 'bar', height }),
+              xaxis: {
+                categories,
+                labels: { rotate: categories.length > 4 ? -35 : 0, rotateLabels: categories.length > 4 ? -35 : 0, fontSize: '10px' }
+              },
+              yaxis: {
+                min: 0,
+                labels: { formatter: v => (v == null ? '—' : (isPct ? `${v}%` : v)) }
+              },
+              tooltip: {
+                theme: 'light',
+                custom: ({ dataPointIndex }) => {
+                  const v = groupedData[dataPointIndex];
+                  const n = counts[dataPointIndex];
+                  return `<div class="apexcharts-tooltip light"><div class="apexcharts-tooltip-text series-text">`
+                    + `<b>${categories[dataPointIndex]}: ${v == null ? '—' : v}${isPct ? '%' : ''}</b>`
+                    + ` <span style="color:#6c757d">(${n} server${n === 1 ? '' : 's'})</span>`
+                    + `</div></div>`;
+                }
+              }
+            }}
+            series={[{ name: `${field} — ${ga === 'mean' ? 'mean' : 'sum'} by ${gv}`, data: groupedData }]}
+            width="100%"
+          />
+        );
+        groupMeta = { gv, ga, servers: numericTotal };
+      }
+    }
   } else if (renderer === 'scatter') {
     chart = (
       <ReactApexChart
@@ -498,34 +635,15 @@ export default function ChartHost({
     );
   }
 
-  const chipsVisible = TYPE_META[selType]?.chips !== false;
-  const effectiveType = active || resolved || 'barplot';
-
   return (
     <div>
       <div className="d-flex flex-wrap align-items-center gap-2 mb-1">
         <span className="small fw-bold" style={{ color: '#343a40' }}>
-          {commandName ? `Results — ${commandName}` : 'Results by server'}
+          {mode === 'summary'
+            ? 'Results — summary (all commands)'
+            : commandName ? `Results — ${commandName}` : 'Results by server'}
         </span>
-        {chipsVisible && (
-          <span className="d-flex gap-1 flex-wrap" role="group" aria-label="Plot type">
-            {TYPES.map(t => (
-              <button
-                key={t}
-                type="button"
-                className={t === effectiveType ? 'chip active' : 'chip'}
-                disabled={disabled}
-                style={disabled ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
-                onClick={() => setActive(t)}
-                aria-pressed={t === effectiveType}
-                title={t === effectiveType ? 'Resolved plot type for this field (field chart_type → command → barplot, C2)' : `Preview as ${t}`}
-              >
-                {t}
-              </button>
-            ))}
-          </span>
-        )}
-        {renderer === 'durbar' && (
+        {mode === 'field' && renderer === 'durbar' && (
           <span className="d-flex gap-1 flex-wrap" role="group" aria-label="Duration unit">
             {['auto', 's', 'min', 'hr', 'day', 'yr'].map(u => (
               <button
@@ -543,31 +661,40 @@ export default function ChartHost({
             ))}
           </span>
         )}
-        <label className="small d-flex align-items-center gap-1 ms-auto" style={{ color: '#6c757d' }}>
-          field
-          <select
-            className="form-select form-select-sm"
-            style={disabled ? { width: 'auto', opacity: 0.55 } : { width: 'auto' }}
-            value={field}
-            disabled={disabled || fieldOptions.length === 0}
-            onChange={e => setField(e.target.value)}
-            aria-label="Chart field"
-          >
-            {!rows.length && <option value="">— no fields yet —</option>}
-            {rows.length > 0 && fieldOptions.map(f => (
-              <option key={f} value={f}>
-                {f} · {TYPE_META[fieldType(fields, f)]?.label || 'auto #'} · {CHART_TYPE_META[chartTypeFor(commandCharts, commandName, f)] || '📊 barplot'}
-              </option>
-            ))}
-          </select>
-        </label>
+        {mode === 'field' && (
+          <label className="small d-flex align-items-center gap-1 ms-auto" style={{ color: '#6c757d' }}>
+            field
+            <select
+              className="form-select form-select-sm"
+              style={disabled ? { width: 'auto', opacity: 0.55 } : { width: 'auto' }}
+              value={field}
+              disabled={disabled || fieldOptions.length === 0}
+              onChange={e => setField(e.target.value)}
+              aria-label="Chart field"
+            >
+              {!rows.length && <option value="">— no fields yet —</option>}
+              {rows.length > 0 && fieldOptions.map(f => {
+                const d = fieldsDetailedFor(commandCharts, commandName)[f] || {};
+                const g = d.grouping_var
+                  ? ` · grouped by ${d.grouping_var} (${d.grouping_agg || 'sum'})`
+                  : '';
+                return (
+                  <option key={f} value={f}>
+                    {f} · {TYPE_META[fieldType(fields, f)]?.label || 'auto #'} · {CHART_TYPE_META[chartTypeFor(commandCharts, commandName, f)] || '📊 barplot'}{g}
+                  </option>
+                );
+              })}
+            </select>
+          </label>
+        )}
       </div>
       <div className="small mb-2" style={{ color: '#6c757d' }}>
-        {field && TYPE_META[selType]
-          ? `field type ${selType}${selEnum ? ` (enum: ${selEnum.join(' / ')})` : ''} drives the plot`
-          : 'chart type from command chart_type (barplot | scatter | pie)'}
-        {chipsVisible && field && active && active !== resolved ? ` · resolved ${resolved} (previewing ${active})` : ''}
-        {chipsVisible && field && !active && resolved !== configured ? ` · resolved ${resolved} (command default: ${configured})` : ''}
+        {mode === 'summary'
+          ? 'summary view (all commands) — expected / received / succeeded / failed quartet'
+          : field && TYPE_META[selType]
+            ? `field type ${selType}${selEnum ? ` (enum: ${selEnum.join(' / ')})` : ''} drives the plot`
+            : 'field chart_type resolves the plot (default: barplot)'}
+        {groupMeta ? ` · grouped by ${groupMeta.gv} (${groupMeta.ga} of ${groupMeta.servers} server${groupMeta.servers === 1 ? '' : 's'})` : ''}
         {renderer === 'durbar' ? ` · values are elapsed seconds (C3), axis unit: ${durUnit === 'auto' ? 'auto' : durUnit}` : ''}
         {renderer === 'calendar' ? ' · click an entry to export a .ics ("Update password") for your OS calendar' : ''}
       </div>

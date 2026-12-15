@@ -294,6 +294,37 @@ const sidebarInner = (mobile = false) => `
         .bottombar-drawer { max-height: calc(100vh - var(--app-bottombar-h) - 70px); }
       }
 
+      /* R4 round-4: run picker — the run-selection panel (#rc-picker).
+         Fixed, anchored above the bottom bar: geometry rules copied from
+         .bottombar-drawer (bottom offset, ≤45vh internal scrolling,
+         z-index 1030, same sidebar left offsets, near-full-height on small
+         screens). RunConsole's single `panel` state keeps it mutually
+         exclusive with the details drawer. No structural bar changes. */
+      .rc-picker { position: fixed; left: 0; right: 0; bottom: var(--app-bottombar-h); z-index: 1030; max-height: 45vh; overflow: hidden; display: flex; flex-direction: column; background: #ffffff; border-top: 2px solid #dee2e6; box-shadow: 0 -6px 16px rgba(33, 37, 41, 0.12); }
+      @media (min-width: 992px) {
+        .rc-picker { left: 220px; transition: left .2s ease; }
+        .app-shell.sb-collapsed .rc-picker { left: 64px; }
+      }
+      @media (max-width: 767.98px) {
+        .rc-picker { max-height: calc(100vh - var(--app-bottombar-h) - 70px); }
+      }
+      .rc-picker-header { position: sticky; top: 0; z-index: 2; background: #f8f9fa; border-bottom: 1px solid #dee2e6; padding: 8px 12px 6px; }
+      .rc-picker-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 8px 12px 12px; }
+      .rc-picker-footer { position: sticky; bottom: 0; z-index: 2; background: #f8f9fa; border-top: 1px solid #dee2e6; padding: 6px 12px; }
+      .rc-trigger[aria-expanded='true'] { border-color: #0d6efd; color: #0d6efd; }
+      .rc-blocked-note { color: #997404; }
+      .mp-section { border: 0; padding: 0; margin: 0 0 12px; min-width: 0; }
+      .mp-section:last-child { margin-bottom: 0; }
+      .mp-legend { display: flex; align-items: center; gap: 8px; padding: 0; margin: 0 0 4px; width: 100%; }
+      .mp-group { padding: 6px 8px 2px; font-weight: 700; letter-spacing: .4px; }
+      /* checkbox rows: 32px on desktop, 44px touch target <768px */
+      .mp-row { display: flex; align-items: center; gap: 8px; min-height: 32px; margin: 0; padding: 0 8px; }
+      @media (max-width: 767.98px) {
+        .mp-row { min-height: 44px; }
+      }
+      /* small ✕ close button (header) */
+      .btn-close-sm { width: 1.1em; height: 1.1em; padding: .4em .4em; background-size: 1.1em; }
+
       /* Console / activity log (STYLE.md §4) */
       .console-card { background: #212529 !important; border-color: #343a40 !important; color: #dee2e6; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
       .log-line { padding: 1px 8px; font-size: 11px; color: #adb5bd; word-break: break-word; }

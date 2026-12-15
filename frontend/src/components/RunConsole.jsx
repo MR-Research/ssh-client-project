@@ -1,32 +1,55 @@
 // RunConsole — the live-run island for the main dashboard (wireframe 02),
-// round-3 layout (item 3): the console now lives in Base.astro's FIXED BOTTOM
-// BAR (sibling of the sticky top bar; shell + --app-bottombar-h live there).
+// round-3 bottom-bar layout (item 3) + Round-4 selection redesign
+// (items 11/12, contract R4-b). The console lives in Base.astro's FIXED
+// BOTTOM BAR (sibling of the sticky top bar; shell + --app-bottombar-h live
+// there).
 //
-//   • COLLAPSED STRIP (`.bottombar-strip`, always visible): Start/Stop,
-//     scope + command selectors (#rc-scope, #rc-cmd — ids preserved), live
-//     status dot/text, compact Total/Succeeded/Failed counters, and a
-//     chevron that expands/collapses the drawer. Wraps to two rows <md.
-//   • EXPANDED DRAWER (`.bottombar-drawer`, above the strip, ≤45vh with
-//     internal scrolling; near-full-height on small screens): the full
-//     results area — Summarized/Raw tabs, item-4 SELECTOR FILTERS
+//   • COLLAPSED STRIP (`.bottombar-strip`, always visible): Start (N)/Stop
+//     where N = planSelection(selection, ctx).expected (the frontend mirror
+//     of the backend plan — preview.ok gates Start, 0 pairs → disabled with
+//     a "no executable pairs" title), the three selection triggers
+//     #rc-cmd "⌘ Cmds · all|N", #rc-sites "⌂ Sites · all|N",
+//     #rc-servers "⇄ Servers · all|N" (R4-b: #rc-scope retired — the old
+//     scope/command <select>s and their options builder are gone), the
+//     blocked-pair warning, live status dot/text, compact
+//     Total/Succeeded/Failed counters, and a chevron that expands/collapses
+//     the details panel. Wraps to two rows <md.
+//   • SELECTION PANEL (Round-4 item 11, #rc-picker, RunPicker): a fixed panel
+//     reusing the drawer geometry, with the three facet sections (Commands /
+//     Sites / Servers), search, per-section All/None, and the mutual-
+//     exclusion notes. Mutually exclusive with the details drawer — a single
+//     `panel` state (null | 'selection' | 'details') guarantees only one
+//     panel is open.
+//   • DETAILS DRAWER (#rc-drawer, `.bottombar-drawer`, above the strip,
+//     ≤45vh with internal scrolling; near-full-height on small screens): the
+//     full results area — Summarized/Raw tabs, the item-4 SELECTOR FILTERS
 //     (#rc-results-cmd, #rc-filter-site, #rc-filter-server + id search),
 //     GenericResultsTable — plus the Summarize switch and the Activity Log,
 //     keeping today's col-8/col-4 grouping.
 //
-// All pre-round-3 run state/logic is unchanged (discovery refetch on
-// 'dashboard:refresh', scope select with the /sites/site/:id "first server
-// only" API quirk labeled, client-side validateCommandName, summarize
-// toggle, Start/Stop via AbortController, "n results received" progress,
-// streamNdjson over runUrl()).
+// EXECUTION SELECTION vs DISPLAY FILTERS: the `selection` state
+// ({ commands, sites, servers } — the frontend mirror of lib/selection.js;
+// togglePicker enforces the sites/servers mutual exclusivity) drives WHAT IS
+// EXECUTED: Start builds the URL via api.runSelectionUrl(selection) →
+// GET /run, which streams NDJSON exactly like the legacy /sites endpoints
+// (400 bodies { success:false, reason, message, details? } surface through
+// streamNdjson's onError as "reason — message"). The filters state
+// (item-4 selector filters) is DISPLAY-ONLY — it narrows the results table
+// and never affects what the backend executes.
 //
 // Cross-island:
-//   • IN  — 'dashboard:quick-run' (RecentRuns "Run All Servers"): starts the
-//     run AND expands the drawer (pre-existing mechanism, preserved).
-//   • OUT — 'dashboard:live-run' (new, item 5): publishes the console's
-//     current-run state { hasRun, running, aborted, runError, rows,
-//     commandCharts, commandName, startedAt, finishedAt } so the
+//   • IN  — 'dashboard:quick-run' (RecentRuns "Run All Servers"): clears
+//     EVERY facet (empty selection = run everything, matching the label —
+//     Round-4 decision 5), starts the run, opens the details panel; the
+//     in-progress guard is preserved.
+//   • OUT — 'dashboard:live-run': publishes the console's current-run state
+//     { hasRun, running, aborted, runError, rows, commandCharts,
+//     commandName, commandNames, startedAt, finishedAt } so the
 //     (separate-island) dashboard RunDetail can follow the current run —
 //     same DOM-event pattern as 'dashboard:quick-run' / 'dashboard:refresh'.
+//     commandName keeps its meaning (the single command, else 'all' —
+//     manifest compat); commandNames (additive, R4-b) carries the planned
+//     command list for the RunDetail owner to consume later.
 //
 // Summarize-mode rows are snapshot leaves keyed by host (no server name on
 // the wire); when the leaf's (site, platform) group resolves to exactly one
@@ -34,11 +57,13 @@
 // back-mapped so the table shows the server name and the server filter can
 // match it (raw-mode envelopes already carry server.name).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { discover, runUrl, validateCommandName } from '../lib/api';
+import { discover, runSelectionUrl } from '../lib/api';
 import { streamNdjson } from '../lib/ndjson-stream';
-import { flattenSnapshot, flattenEnvelopes, summarizeRows } from '../lib/metrics';
+import { emptySelection, planSelection, togglePicker } from '../lib/selection';
+import { flattenSnapshot, envelopeRows, summarizeRows } from '../lib/metrics';
 import { coerceResult, fieldsFor } from '../lib/schema';
 import GenericResultsTable from './GenericResultsTable';
+import RunPicker from './RunPicker';
 
 const toTime = t => new Date(t).toLocaleTimeString('en-GB', { hour12: false });
 // Equal max height for the results-table frame and the activity-log frame
@@ -56,8 +81,15 @@ export default function RunConsole() {
   const [discovery, setDiscovery] = useState(null);
   const [discoveryError, setDiscoveryError] = useState(null);
 
-  const [scopeSel, setScopeSel] = useState('all');
-  const [command, setCommand] = useState('all');
+  // Round-4 item 12: the execution selection (replaces scopeSel + command).
+  // { commands: [], sites: [], servers: [] } — empty facet = all; sites and
+  // servers are mutually exclusive (enforced by togglePicker in the mirror).
+  const [selection, setSelection] = useState(emptySelection());
+  // One panel at a time above the strip: null | 'selection' | 'details'
+  // (replaces drawerOpen; the picker and the details drawer are mutually
+  // exclusive by construction).
+  const [panel, setPanel] = useState(null);
+  const [pickerTrigger, setPickerTrigger] = useState(null); // strip trigger id that opened the picker
   const [summarize, setSummarize] = useState(true);
   const [running, setRunning] = useState(false);
   const [aborted, setAborted] = useState(false);
@@ -70,14 +102,17 @@ export default function RunConsole() {
   const [received, setReceived] = useState(0);
   const [runError, setRunError] = useState(null);
   const [log, setLog] = useState([]);
-  // C4 — selector-only filter state, exactly { command, site, server, search }
-  // (the old chip arrays are gone; "Reset filters" replaces "Clear all").
+  // C4 — selector-only filter state, exactly { command, site, server, search }.
+  // DISPLAY-ONLY: these narrow the results table (item-4 selector filters) —
+  // they are distinct from the execution `selection` above (which drives the
+  // /run request) and never change what the backend executes.
   const [filters, setFilters] = useState({ command: '', site: '', server: '', search: '' });
-  // Item 3: the drawer above the strip is collapsed by default; any started
-  // run (including quick-run) opens it.
-  const [drawerOpen, setDrawerOpen] = useState(false);
   const abortRef = useRef(null);
   const logRef = useRef(null);
+  // Manifest-equivalent skip data for the current run: the plan's skipped
+  // pairs (identical to what the backend records as manifest.skippedPairs)
+  // plus the _skipped envelopes observed on the wire in raw mode.
+  const skippedRef = useRef({ wire: 0, reasons: new Set(), plan: [] });
 
   const pushLog = useCallback((kind, text) => {
     setLog(p => [...p.slice(-299), { ts: Date.now(), kind, text }]);
@@ -104,36 +139,100 @@ export default function RunConsole() {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [log]);
 
-  // Raw mode: display rows derive from the accumulated envelopes.
+  // Raw mode: display rows derive from the accumulated envelopes. Each
+  // envelope is EXPANDED per-envelope (lib/metrics.envelopeRows — array
+  // json_response / _items become one row per element), so multi-row
+  // envelopes keep their rows aligned with the envelope's server (the old
+  // index-parallel build misaligned row i with envelope i once any envelope
+  // expanded to more than one row).
   useEffect(() => {
     if (streamMode === 'raw' && envelopes.length) {
-      setRows(flattenEnvelopes(envelopes).map((r, i) => ({
+      setRows(envelopes.flatMap(e => envelopeRows(e).map(r => ({
         ...r,
-        serverId: envelopes[i]?.server?.name,
+        serverId: e?.server?.name,
         updatedAt: Date.now()
-      })));
+      }))));
     }
   }, [envelopes, streamMode]);
 
-  const parseScopeSel = v => {
-    if (v === 'all') return { type: 'all' };
-    const [kind, id, name] = v.split('|');
-    return kind === 'server' ? { type: 'server', id, name } : { type: kind, id };
-  };
+  // Plan context for the frontend mirror (R4-b): the same fleet knowledge
+  // shape the backend planSelection takes, derived from discovery — allowed
+  // sets mirror how the console has always derived them
+  // (discovery.serverCommands by server name, the detailed entry's own
+  // allowedCommands as fallback).
+  const planCtx = useMemo(() => {
+    if (!discovery) return null;
+    const serverCmds = discovery.serverCommands || {};
+    return {
+      knownSites: (discovery.siteIdentifiers || []).map(s => ({ id: s.id, name: s.name })),
+      knownCommands: discovery.availableCommands || [],
+      servers: (discovery.availableServersDetailed || []).map(s => ({
+        name: s.name,
+        siteId: s.siteId,
+        siteName: s.site,
+        platform: s.platform,
+        allowedCommands: s.allowedCommands || []
+      })),
+      isAllowed: (server, cmd) =>
+        (serverCmds[server.name] || (server.allowedCommands || [])).includes(cmd)
+    };
+  }, [discovery]);
 
-  const startRun = useCallback((scopeOverride) => {
+  // Client-side plan preview (frontend mirror of lib/selection.js): expected
+  // = planned (server, command) pairs, skipped = not-allowed pairs. Gates
+  // Start, feeds the picker footer, the blocked-pair warning and the strip
+  // label — and matches the backend plan field-for-field (frozen R4-b).
+  const preview = useMemo(
+    () => (planCtx ? planSelection(selection, planCtx) : null),
+    [planCtx, selection]
+  );
+
+  // Distinct selected servers on which at least one selected command is not
+  // allowed (the strip warning; the pair-level count lives in the picker
+  // footer).
+  const blockedServers = preview?.ok
+    ? new Set(preview.skipped.map(s => `${s.siteId}\u0000${s.server}`)).size
+    : 0;
+
+  const openPicker = useCallback((triggerId) => {
+    setPickerTrigger(triggerId);
+    setPanel('selection'); // mutually exclusive with the details drawer
+  }, []);
+  const closePicker = useCallback(() => setPanel(p => (p === 'selection' ? null : p)), []);
+  const onToggle = useCallback((facet, value) => {
+    setSelection(s => togglePicker(s, facet, value));
+  }, []);
+  const onSetFacet = useCallback((facet, values) => {
+    setSelection(s => {
+      const n = {
+        commands: Array.isArray(s.commands) ? s.commands.slice() : [],
+        sites: Array.isArray(s.sites) ? s.sites.slice() : [],
+        servers: Array.isArray(s.servers) ? s.servers.slice() : []
+      };
+      // Same clearing invariant as togglePicker: sites and servers are
+      // mutually exclusive — setting one facet clears the other.
+      if (facet === 'sites') n.servers = [];
+      else if (facet === 'servers') n.sites = [];
+      n[facet] = (values || []).slice();
+      return n;
+    });
+  }, []);
+  const onClearAll = useCallback(() => setSelection(emptySelection()), []);
+
+  const startRun = useCallback((selectionOverride) => {
     if (running) return;
-    const scope = scopeOverride || parseScopeSel(scopeSel);
-    const v = validateCommandName(command, discovery?.availableCommands);
-    if (!v.valid) {
-      setRunError(`Command "${command}" was rejected client-side (${v.reason}) — pick a known command.`);
+    const sel = selectionOverride || selection;
+    const { url, label } = runSelectionUrl(sel, { summarize });
+    const mode = summarize ? 'summarize' : 'raw';
+    // Preflight with the frontend mirror of the frozen R4-b rules: a plan
+    // rejected here is rejected by GET /run with the same code/message
+    // (400 { success:false, reason, message }) — fail fast before any request.
+    const plan = planCtx ? planSelection(sel, planCtx) : null;
+    if (plan && !plan.ok) {
+      pushLog('err', `selection rejected — ${plan.code}: ${plan.message}`);
+      setRunError(`${plan.code} — ${plan.message}`);
       return;
     }
-    const { url, label } = runUrl(scope, {
-      commandName: command === 'all' ? 'all' : command,
-      summarize
-    });
-    const mode = summarize ? 'summarize' : 'raw';
     // Reset state for the new run.
     setRunError(null);
     setRows([]);
@@ -145,7 +244,8 @@ export default function RunConsole() {
     setAborted(false);
     setStartedAt(Date.now());
     setFinishedAt(null);
-    setDrawerOpen(true); // item 3: a started run opens the results drawer
+    skippedRef.current = { wire: 0, reasons: new Set(), plan: plan?.ok ? plan.skipped : [] };
+    setPanel('details'); // a started run opens the details panel (closes the picker — the two panels are mutually exclusive)
     setRunning(true);
     const ctrl = new AbortController();
     abortRef.current = ctrl;
@@ -154,6 +254,17 @@ export default function RunConsole() {
       signal: ctrl.signal,
       onMessage: (msg) => {
         setReceived(c => c + 1);
+        if (msg?._skipped) {
+          // Skip envelope (R4-b): pair planned but the command is not
+          // allowed on the server — no SSH attempt, the run still streams
+          // 200. Raw mode: count it for the post-run manifest-equivalent
+          // warning and show it in the raw table.
+          skippedRef.current.wire += 1;
+          skippedRef.current.reasons.add(msg._skip_reason || 'not_allowed');
+          pushLog('warn', `skipped — ${msg.commandName} @ ${msg.server?.name || '?'} (${msg._skip_reason || 'not_allowed'}: ${msg._ssh_error || 'not authorized'})`);
+          if (mode === 'raw') setEnvelopes(prev => [...prev, msg]);
+          return;
+        }
         if (mode === 'summarize') {
           // summarize=true lines are full aggregates → view-replace.
           const rs = flattenSnapshot(msg).map(r => ({ ...r, updatedAt: Date.now() }));
@@ -169,13 +280,28 @@ export default function RunConsole() {
         }
       },
       onError: (res, body) => {
-        const detail = body ? JSON.stringify(body).slice(0, 300) : `HTTP ${res.status}`;
-        pushLog('err', `stream error — ${detail}`);
-        setRunError(`Request failed: ${detail}`);
+        // Pre-stream failure: /run answers a rejected selection with a single
+        // 400 JSON object { success:false, reason, message, details? }
+        // (frozen R4-b shape) — surface "reason — message".
+        const detail = body
+          ? (body.reason ? `${body.reason} — ${body.message || 'selection rejected'}` : (body.message || `HTTP ${res.status}`))
+          : `HTTP ${res.status}`;
+        pushLog('err', `request rejected — ${detail}`);
+        setRunError(detail);
       }
     })
       .then(res => {
         setFinishedAt(Date.now());
+        // Post-run: manifest-equivalent warning from the skip data — in raw
+        // mode the _skipped envelopes arriving on the wire (count + reasons);
+        // summarize mode aggregates them away, so fall back to the plan's
+        // skipped list (the same numbers the backend records in the manifest).
+        const sk = skippedRef.current;
+        const skippedCount = mode === 'raw' ? (sk.wire || sk.plan.length) : sk.plan.length;
+        if (skippedCount > 0) {
+          const reasons = sk.reasons.size ? [...sk.reasons] : 'not_allowed';
+          pushLog('warn', `manifest-equivalent — ${skippedCount} pair(s) skipped (${reasons.join(', ')}): command not authorized on the target server, no SSH attempt made`);
+        }
         pushLog(res.status === 200 && res.received ? 'ok' : 'warn',
           `stream ended — HTTP ${res.status}, ${res.received} line(s) received`);
         if (res.status !== 200) setRunError(`Stream ended with HTTP ${res.status}.`);
@@ -194,11 +320,12 @@ export default function RunConsole() {
         setRunning(false);
         abortRef.current = null;
       });
-  }, [running, scopeSel, command, summarize, discovery, pushLog]);
+  }, [running, selection, summarize, planCtx, pushLog]);
 
-  // Quick Actions card ("Run All Servers") triggers the console across islands.
-  // Preserved mechanism: it pokes 'dashboard:quick-run'; here we start the
-  // run AND auto-open the expanded drawer (item 3 requirement).
+  // Quick Actions card ("Run All Servers") triggers the console across
+  // islands. Preserved mechanism: it pokes 'dashboard:quick-run'; here we
+  // clear EVERY facet (empty selection = run everything, matching the
+  // label) and start the run with the details panel open to watch it.
   const startRef = useRef(null);
   const runningRef = useRef(false);
   const pushLogRef = useRef(null);
@@ -208,26 +335,19 @@ export default function RunConsole() {
   useEffect(() => {
     const h = e => {
       if (e?.detail?.scope) {
-        setDrawerOpen(true); // watch the (possibly in-flight) run
         if (runningRef.current) {
           if (pushLogRef.current) pushLogRef.current('warn', 'run already in progress — quick run ignored');
           return;
         }
-        setScopeSel('all');
-        startRef.current({ type: 'all' });
+        const sel = emptySelection();
+        setSelection(sel);
+        setPanel('details'); // watch the (possibly in-flight) run
+        startRef.current(sel);
       }
     };
     window.addEventListener('dashboard:quick-run', h);
     return () => window.removeEventListener('dashboard:quick-run', h);
   }, []);
-
-  // Command select — validated client-side on change (mirrors backend rules).
-  const onCommandChange = e => {
-    const val = e.target.value;
-    setCommand(val);
-    const v = validateCommandName(val, discovery?.availableCommands);
-    setRunError(v.valid ? null : `Command "${val}" is not allowed (${v.reason}).`);
-  };
 
   const commandCharts = discovery?.commandCharts || {};
 
@@ -259,6 +379,9 @@ export default function RunConsole() {
   // Item 5: publish the console's current-run state for the (separate-island)
   // dashboard RunDetail. Fires on mount (hasRun=false → idle) and on every
   // state change afterwards — the detail island renders progressively.
+  // commandName keeps its meaning (the single planned command, else 'all' —
+  // manifest compat); commandNames (additive, R4-b) carries the full planned
+  // command list for the RunDetail owner to consume later.
   useEffect(() => {
     window.dispatchEvent(new CustomEvent('dashboard:live-run', {
       detail: {
@@ -268,14 +391,18 @@ export default function RunConsole() {
         runError,
         rows: displayRows,
         commandCharts,
-        commandName: command === 'all' ? 'all' : command,
+        commandName: preview?.commands?.length === 1 ? preview.commands[0] : 'all',
+        commandNames: preview?.commands || [],
         startedAt,
         finishedAt,
       }
     }));
-  }, [running, aborted, runError, displayRows, commandCharts, command, startedAt, finishedAt]);
+  }, [running, aborted, runError, displayRows, commandCharts, preview, startedAt, finishedAt]);
 
   // ── Item 4: selector filters (replace the chip row) ──────────────────
+  // DISPLAY-ONLY: these narrow the results table for the viewer. They are
+  // distinct from the execution selection (the `selection` state driving
+  // /run) — changing a filter never changes what the backend executes.
   const uCommands = uniq(displayRows.map(r => r.command));
   const siteOptions = useMemo(() => uniq([
     ...(discovery?.siteIdentifiers || []).map(s => s.name).filter(Boolean),
@@ -305,7 +432,7 @@ export default function RunConsole() {
       ...optionsFor(filters.site, filters.command),
       ...observed
     ]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react/hooks/exhaustive-deps
   }, [discovery, serverCmds, filters.site, filters.command, displayRows]);
 
   // A site/command change (or a new run) can invalidate the selected server
@@ -368,24 +495,34 @@ export default function RunConsole() {
 
   const sum = summarizeRows(displayRows);
 
-  const scopeOptions = [{ value: 'all', label: 'All servers — all sites' }];
-  (discovery?.siteIdentifiers || []).forEach(s => {
-    scopeOptions.push({ value: `siteFirst|${s.id}`, label: `Site "${s.name}" — first server only (API quirk: /sites/site/:id runs one server)` });
-    scopeOptions.push({ value: `site|${s.id}`, label: `Site "${s.name}" — all servers` });
-    (s.servers || []).forEach(n =>
-      scopeOptions.push({ value: `server|${s.id}|${n}`, label: `Site "${s.name}" → server ${n}` }));
-  });
-
   // Strip status: the old badge derivation, plus the aborted distinction.
   const status = runError ? 'ERROR' : running ? 'RUNNING' : aborted ? 'ABORTED' : displayRows.length ? 'COMPLETED' : 'IDLE';
   const dotClass = { RUNNING: 'running', COMPLETED: 'completed', ABORTED: 'aborted', ERROR: 'error' }[status] || 'idle';
 
+  // Selection trigger label: explicit count, or 'all' when the facet is empty.
+  const facetLabel = (facet) => (selection[facet].length ? selection[facet].length : 'all');
+
   return (
     <>
-      {/* Expanded drawer — above the strip, ≤45vh, internal scrolling
+      {/* Selection panel (Round-4 item 11) — fixed above the strip, reusing
+          the drawer geometry; mutually exclusive with the details drawer. */}
+      {panel === 'selection' && discovery && (
+        <RunPicker
+          discovery={discovery}
+          selection={selection}
+          preview={preview}
+          triggerId={pickerTrigger || 'rc-cmd'}
+          onToggle={onToggle}
+          onSetFacet={onSetFacet}
+          onClearAll={onClearAll}
+          onClose={closePicker}
+        />
+      )}
+
+      {/* Details drawer — above the strip, ≤45vh, internal scrolling
           (near-full-height on small screens). Full results area + Activity
           Log, keeping today's col-8/col-4 grouping. */}
-      {drawerOpen && (
+      {panel === 'details' && (
         <div className="bottombar-drawer" id="rc-drawer" role="region" aria-label="Run console details — results and activity log">
           <div className="d-flex align-items-center gap-2 flex-wrap px-3 pt-2 pb-1">
             <span className="dash-card-title small">Console details</span>
@@ -439,10 +576,12 @@ export default function RunConsole() {
                         Raw
                       </button>
                     </div>
-                    {/* Item 4: selector filters — command (the pre-existing
-                        pinned-command select, id preserved), site, server
-                        (dependent on site + command's allowedCommands),
-                        plus the id search input. No chip row. */}
+                    {/* Item 4: selector filters — DISPLAY-ONLY (narrow the
+                        results table; distinct from the execution selection).
+                        Command (the pre-existing pinned-command select, id
+                        preserved), site, server (dependent on site +
+                        command's allowedCommands), plus the id search input.
+                        No chip row. */}
                     <div className="d-flex align-items-center gap-1 flex-wrap">
                       <label className="small mb-0" htmlFor="rc-results-cmd" style={{ color: '#6c757d' }}>Command</label>
                       <select
@@ -600,39 +739,69 @@ export default function RunConsole() {
       {/* Collapsed strip — always visible; the fixed positioning itself comes
           from Base.astro's .bottombar shell (position:fixed; bottom:0;
           z-index above content/map, below modals; height
-          var(--app-bottombar-h)). Wraps to two rows <md. */}
-      <div className="bottombar-strip" role="toolbar" aria-label="Run console">
-        <div className="rc-strip-main">
+          var(--app-bottombar-h)). Wraps to two rows <md. When a selected
+          command is blocked on a selected server, the strip grows (height
+          auto) so the blocked-pair warning gets its own row. */}
+      <div className="bottombar-strip" role="toolbar" aria-label="Run console"
+        style={blockedServers > 0 ? { height: 'auto' } : undefined}>
+        <div className="rc-strip-main" style={{ flexWrap: 'wrap' }}>
           {running ? (
             <button type="button" className="btn btn-outline-danger btn-sm" onClick={() => abortRef.current?.abort()}>
               ■ Stop
             </button>
           ) : (
-            <button type="button" className="btn btn-primary btn-sm" disabled={!discovery} onClick={() => startRun()}>
-              ▶ Start
+            <button type="button" className="btn btn-primary btn-sm"
+              disabled={!discovery || !preview?.ok || preview.expected === 0}
+              title={!discovery ? 'Waiting for discovery data…' : !preview?.ok ? `selection invalid: ${preview?.code}` : preview.expected === 0 ? 'no executable pairs' : `Start the run: ${preview.expected} server-command pair(s)`}
+              onClick={() => startRun()}>
+              ▶ Start ({preview ? preview.expected : '…'})
             </button>
           )}
-          <select
-            id="rc-scope"
-            className="form-select form-select-sm"
-            value={scopeSel}
-            disabled={running || !discovery}
-            onChange={e => setScopeSel(e.target.value)}
-            aria-label="Run scope"
-          >
-            {scopeOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
-          <select
+          <button
             id="rc-cmd"
-            className="form-select form-select-sm"
-            value={command}
+            type="button"
+            className="btn btn-outline-secondary btn-sm rc-trigger"
+            aria-haspopup="dialog"
+            aria-expanded={panel === 'selection'}
+            aria-controls="rc-picker"
             disabled={running || !discovery}
-            onChange={onCommandChange}
-            aria-label="Command"
+            onClick={() => openPicker('rc-cmd')}
           >
-            <option value="all">all</option>
-            {(discovery?.availableCommands || []).map(c => <option key={c} value={c}>{c}</option>)}
-          </select>
+            ⌘ Cmds · {facetLabel('commands')}
+          </button>
+          <button
+            id="rc-sites"
+            type="button"
+            className="btn btn-outline-secondary btn-sm rc-trigger"
+            aria-haspopup="dialog"
+            aria-expanded={panel === 'selection'}
+            aria-controls="rc-picker"
+            disabled={running || !discovery}
+            onClick={() => openPicker('rc-sites')}
+          >
+            ⌂ Sites · {facetLabel('sites')}
+          </button>
+          <button
+            id="rc-servers"
+            type="button"
+            className="btn btn-outline-secondary btn-sm rc-trigger"
+            aria-haspopup="dialog"
+            aria-expanded={panel === 'selection'}
+            aria-controls="rc-picker"
+            disabled={running || !discovery}
+            onClick={() => openPicker('rc-servers')}
+          >
+            ⇄ Servers · {facetLabel('servers')}
+          </button>
+          {/* Blocked-pair warning (R4-b: skips, not errors): shown while the
+              current selection has a command not allowed on a selected
+              server; the pairs are skipped with a warning, the run streams
+              200. */}
+          {blockedServers > 0 && (
+            <div className="small rc-blocked-note" style={{ flexBasis: '100%' }} aria-live="polite">
+              ⚠ not allowed on {blockedServers} selected server{blockedServers === 1 ? '' : 's'} — those pairs will be skipped
+            </div>
+          )}
         </div>
         <div className="rc-strip-side">
           <span className="rc-status d-inline-flex align-items-center gap-1 small" role="status" title={runError || ''}>
@@ -647,11 +816,11 @@ export default function RunConsole() {
           <button
             type="button"
             className="btn btn-outline-secondary btn-sm"
-            aria-expanded={drawerOpen}
+            aria-expanded={panel === 'details'}
             aria-controls="rc-drawer"
-            onClick={() => setDrawerOpen(o => !o)}
+            onClick={() => setPanel(p => (p === 'details' ? null : 'details'))}
           >
-            {drawerOpen ? '▴ Hide' : '▾ Details'}
+            {panel === 'details' ? '▴ Hide' : '▾ Details'}
           </button>
         </div>
       </div>

@@ -352,6 +352,17 @@ export function formatFieldValue(value, type, enumVals) {
   }
 }
 
+/**
+ * R4 item 8 — command filter: keep only rows whose `command` equals the
+ * pinned command. Falsy `pinned` → rows returned unchanged (no copy); rows
+ * whose command is ''/missing are dropped when a pin is set.
+ */
+export function filterRowsByCommand(rows, pinned) {
+  if (!pinned) return rows;
+  const target = String(pinned);
+  return rows.filter(r => r.command === target);
+}
+
 /** KPI summary over result rows: counts + averages for the KPI strip. */
 export function summarizeRows(rows) {
   const ok = rows.filter(r => r.status);
