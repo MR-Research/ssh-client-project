@@ -1,0 +1,139 @@
+---
+// /login — standalone sign-in page (R4-c, item 13 frontend).
+// Deliberately OUTSIDE the dashboard shell (no Base.astro chrome): a
+// centered card on the dark wireframe palette (STYLE.md §1 sidebar colors
+// #212529 / #2b3035 / #495057). Vanilla script — no React island, no
+// external assets (Bootstrap CSS is bundled locally by Astro).
+//
+//   POST /api/auth/login?format=json {username, password}  (credentials:
+//   'same-origin' — the proxy passes the Set-Cookie ssh_ops_session through)
+//   200 → location.replace(next)   next is STRICTLY sanitized: only an
+//         absolute same-origin path ('/…' — never '//host' or a scheme)
+//   401 → inline alert-danger "Invalid username or password"
+//   503 → inline alert-warning "Authentication is not configured on this
+//         server — on the host run: npm run add-user <username>"
+// Already-authenticated visitors are bounced straight to `next`.
+import 'bootstrap/dist/css/bootstrap.min.css';
+
+const title = 'Sign in — SSH Ops Dashboard';
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="generator" content={Astro.generator} />
+    <title>{title}</title>
+    <style is:global>
+      body { background: #212529; color: #dee2e6; min-height: 100vh; margin: 0; }
+      .login-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+      .login-card { width: 100%; max-width: 400px; background: #2b3035; border: 1px solid #343a40; border-radius: 6px; color: #dee2e6; }
+      /* logo mark — same 3-bar glyph as the sidebar (STYLE.md §1) */
+      .login-mark { width: 28px; height: 28px; border-radius: 6px; background: #495057; border: 1px solid #6c757d; display: inline-flex; flex-direction: column; justify-content: center; align-items: center; gap: 2px; flex: 0 0 auto; }
+      .login-mark span { display: block; width: 14px; height: 2px; background: #adb5bd; border-radius: 1px; }
+      .form-control { background: #212529; border-color: #495057; color: #dee2e6; }
+      .form-control:focus { background: #212529; border-color: #0d6efd; color: #dee2e6; box-shadow: 0 0 0 0.2rem rgba(13, 110, 253, 0.25); }
+      .form-control::placeholder { color: #6c757d; }
+      .form-label { color: #adb5bd; }
+      .alert { border: 0; }
+      .login-footer { margin-top: 14px; font-size: 10px; color: #6c757d; }
+    </style>
+  </head>
+  <body>
+    <div class="login-wrap">
+      <div class="login-card card">
+        <div class="card-body p-4">
+          <div class="d-flex align-items-center gap-2 mb-3">
+            <span class="login-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+            <span class="fw-bold" style="font-size: 14px; color: #ffffff;">SSH Ops Dashboard</span>
+          </div>
+
+          <form id="login-form">
+            <label class="form-label small mb-1" for="login-user">Username</label>
+            <input id="login-user" name="username" class="form-control form-control-sm mb-3"
+              autocomplete="username" autocapitalize="none" required autofocus
+              aria-label="Username" />
+
+            <label class="form-label small mb-1" for="login-pass">Password</label>
+            <input id="login-pass" name="password" type="password" class="form-control form-control-sm"
+              autocomplete="current-password" required aria-label="Password" />
+
+            <div id="login-alert" class="mt-3" role="alert"></div>
+
+            <button id="login-submit" type="submit" class="btn btn-primary btn-sm w-100 mt-3">
+              Sign in
+            </button>
+          </form>
+
+          <div class="login-footer">POST /api/auth/login · cookie session (HttpOnly) · read-only dashboard</div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        // ?next= sanitization (strict): only an absolute same-origin path is
+        // honored — '/…' but never '//host' (protocol-relative) or anything
+        // with a scheme; anything else falls back to '/'.
+        var rawNext = new URLSearchParams(window.location.search).get('next') || '';
+        var next = /^\/(?!\/)/.test(rawNext) ? rawNext : '/';
+
+        var form = document.getElementById('login-form');
+        var alertBox = document.getElementById('login-alert');
+
+        function showAlert(cls, msg) {
+          alertBox.className = 'alert ' + cls + ' py-2 small mt-3 mb-0';
+          alertBox.textContent = msg;
+        }
+        function clearAlert() {
+          alertBox.className = 'mt-3';
+          alertBox.textContent = '';
+        }
+
+        form.addEventListener('submit', function (e) {
+          e.preventDefault();
+          clearAlert();
+          var username = document.getElementById('login-user').value.trim();
+          var password = document.getElementById('login-pass').value;
+          if (!username || !password) {
+            showAlert('alert-danger', 'Enter both username and password.');
+            return;
+          }
+          fetch('/api/auth/login?format=json', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: username, password: password })
+          })
+            .then(function (res) {
+              return res.json().catch(function () { return null; }).then(function (body) {
+                if (res.status === 200 && body && body.success) {
+                  window.location.replace(next);
+                  return;
+                }
+                if (res.status === 401) {
+                  showAlert('alert-danger', 'Invalid username or password');
+                } else if (res.status === 503) {
+                  showAlert('alert-warning', 'Authentication is not configured on this server — on the host run: npm run add-user <username>');
+                } else {
+                  showAlert('alert-danger', (body && body.message) || ('Sign-in failed (HTTP ' + res.status + ').'));
+                }
+              });
+            })
+            .catch(function () {
+              showAlert('alert-danger', 'Could not reach the sign-in endpoint — is the API proxy up?');
+            });
+        });
+
+        // Already holding a valid session? Skip the form.
+        fetch('/api/auth/status?format=json', { credentials: 'same-origin' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (b) {
+            if (b && b.authenticated) window.location.replace(next);
+          })
+          .catch(function () { /* status unreachable — the form still works */ });
+      })();
+    </script>
+  </body>
+</html>

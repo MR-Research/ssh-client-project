@@ -93,7 +93,7 @@ const sidebarInner = (mobile = false) => `
             </ol>
           </nav>
           <div class="ms-auto">
-            <span class="d-none d-sm-inline-flex user-chip" title="ops-admin">
+            <span class="d-none d-sm-inline-flex user-chip" id="user-chip" title="ops-admin">
               <span class="avatar-sm" aria-hidden="true">OA</span>
               <span>ops-admin</span>
             </span>
@@ -160,6 +160,52 @@ const sidebarInner = (mobile = false) => `
         offcanvasEl.addEventListener('hidden.bs.offcanvas', () =>
           mobileBtn.setAttribute('aria-expanded', 'false'));
       }
+    </script>
+
+    <script>
+      // R4-c (item 13): live user chip. GET /api/auth/status (exempt path —
+      // never 401s) decides the chip content:
+      //   200 + authenticated → user.displayName|username + initials avatar
+      //   503 (not configured / misconfigured) or 200 + authenticated:false
+      //   → a 'Sign in' link to /login. Existing classes (.user-chip,
+      //   .avatar-sm, .sb-user) keep the wireframe look. A failed fetch
+      //   (proxy down) leaves the static placeholder untouched.
+      // The sidebar card (rendered twice: fixed + offcanvas) is kept in sync
+      // via class queries. Vanilla on purpose — no island dependency.
+      (function () {
+        var initialsOf = function (n) {
+          var s = String(n || '').trim().split(/\s+/).map(function (w) { return w[0]; }).join('').slice(0, 2).toUpperCase();
+          return s || '?';
+        };
+        var setSidebar = function (name, av) {
+          document.querySelectorAll('.sb-user .sb-user-name').forEach(function (el) { el.textContent = name; });
+          document.querySelectorAll('.sb-user .sb-avatar').forEach(function (el) { el.textContent = av; });
+        };
+        fetch('/api/auth/status?format=json', { credentials: 'same-origin' })
+          .then(function (res) {
+            if (res.status === 200) return res.json().then(function (b) { return { ok: true, b: b }; });
+            return { ok: false };
+          })
+          .then(function (r) {
+            var chip = document.getElementById('user-chip');
+            if (r.ok && r.b && r.b.authenticated && r.b.user) {
+              var name = r.b.user.displayName || r.b.user.username;
+              if (chip) {
+                chip.title = name;
+                chip.innerHTML = '<span class="avatar-sm" aria-hidden="true">' + initialsOf(name) + '</span><span>' + name + '</span>';
+              }
+              setSidebar(name, initialsOf(name));
+            } else {
+              var next = encodeURIComponent(location.pathname + location.search + (location.hash || ''));
+              if (chip) {
+                chip.title = 'Sign in';
+                chip.innerHTML = '<span class="avatar-sm" aria-hidden="true">\u2192</span><a class="chip-link" style="font-size:13px;color:#0d6efd" href="/login?next=' + next + '">Sign in</a>';
+              }
+              setSidebar('Sign in', '\u2192');
+            }
+          })
+          .catch(function () { /* proxy unreachable — keep the static placeholder */ });
+      })();
     </script>
 
     <style is:global>

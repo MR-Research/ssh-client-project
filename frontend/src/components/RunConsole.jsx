@@ -280,6 +280,13 @@ export default function RunConsole() {
         }
       },
       onError: (res, body) => {
+        // R4-c: session missing/expired (auth engaged) — bounce to the login
+        // page preserving where we were, instead of rendering an error panel.
+        if (res.status === 401) {
+          const next = encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
+          window.location.replace('/login?next=' + next);
+          return;
+        }
         // Pre-stream failure: /run answers a rejected selection with a single
         // 400 JSON object { success:false, reason, message, details? }
         // (frozen R4-b shape) — surface "reason — message".

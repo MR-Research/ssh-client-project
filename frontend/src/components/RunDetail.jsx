@@ -34,17 +34,28 @@
 //   dashboard — true on the main dashboard: event-following mode above;
 //   fallback  — site-coords fallback for the WorldMap thumbnail.
 import { useEffect, useRef, useState } from 'react';
-import { discover, getRun, listRuns } from '../lib/api';
+import { discover, getPublicRun, getRun, listRuns } from '../lib/api';
 import { coerceResult, fieldsFor } from '../lib/schema';
 import { summarizeRows, formatUptime, formatDurationSeconds, envelopeRows, filterRowsByCommand } from '../lib/metrics';
 import { summaryQuartet } from '../lib/chart-summary';
-import { useRunHash } from '../lib/use-hash-route';
+import { useRunHash, parseShareToken } from '../lib/use-hash-route';
 import ChartHost from './ChartHost.jsx';
 import GenericResultsTable from './GenericResultsTable.jsx';
 import WorldMap from './WorldMap.jsx';
+import ShareButton from './ShareButton.jsx';
 
 export default function RunDetail({ fallback = {}, runId = null, live: liveProp = null, dashboard = false }) {
-  const { runId: hashRunId, closeRun } = useRunHash();
+  const { runId: hashRunId, shareToken, closeRun } = useRunHash();
+  // R4-c SHARE mode: a 32-hex token in the hash (/runs#<token>) renders the
+  // run's PUBLIC payload (GET /api/public/results/:token — no cookie) with
+  // FULL visualization parity with the authenticated stored view: the public
+  // payload carries { manifest, results, commandCharts }, i.e. the same shape
+  // as a stored run, so the entire stored-mode body (KPI cards, results
+  // table, chart incl. calendar/summary branches, sites-in-run map) runs
+  // unchanged — only the commandCharts source switches from discovery to the
+  // payload itself. No live-run wiring, no share button inside the public
+  // view (it would 401 for an anonymous viewer).
+  const isShare = !!shareToken;
   const [disc, setDisc] = useState(null);
   const [run, setRun] = useState(null);
   const [error, setError] = useState(null);
@@ -60,34 +71,67 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
   useEffect(() => { liveRef.current = live; }, [live]);
 
   // Discovery once (commandCharts + site coords for the map thumbnail).
+  // Share mode skips it: the public payload carries its own commandCharts
+  // (resolved server-side), and the cookie-gated discovery endpoint would
+  // 401 for an anonymous share viewer. `parseShareToken()` covers the first
+  // mount effect (hook state not synced yet — see use-hash-route).
   useEffect(() => {
-    if (disc) return;
+    if (disc || isShare || parseShareToken()) return;
     let alive = true;
     discover().then(d => alive && setDisc(d)).catch(() => {});
     return () => { alive = false; };
-  }, [disc]);
+  }, [disc, isShare]);
 
   // The stored target: dashboard → in-page state; /runs → explicit prop (if
   // any) or the hash route. On /runs (no props) this is the hash id, so the
   // fetch flow below is byte-identical to the pre-round-3 component.
   const storedTarget = dashboard ? storedId : (runId ?? hashRunId);
 
-  // Load the run whenever the stored target changes.
+  // Load the run whenever the target changes. R4-c: a share-token hash
+  // targets the PUBLIC endpoint instead (same payload shape — `run` below is
+  // reused verbatim); 404 (unknown / revoked token) lands in `error` with the
+  // backend message, rendered by the not-found card below.
+  // `parseShareToken()` on the first run: the hook's shareToken is still null
+  // there (SSR-safe initial state), and going straight to the public fetch
+  // keeps the anonymous page from ever firing a cookie-gated request. The
+  // hook sync then re-runs this effect for the SAME token — the fetchedRef
+  // guard skips the duplicate, and the cleanup keeps the in-flight fetch
+  // alive when the hash still points at the same token (invalidating it
+  // would drop the only result and leave the public view blank).
+  const fetchedRef = useRef(null);
   useEffect(() => {
-    if (!storedTarget) {
+    let alive = true;
+    const shareNow = shareToken || parseShareToken();
+    if (shareNow && fetchedRef.current === shareNow) return undefined;
+    if (!shareNow && !storedTarget) {
+      fetchedRef.current = null;
       setRun(null);
       setError(null);
-      return;
+      return () => { alive = false; };
     }
-    let alive = true;
+    fetchedRef.current = shareNow || null;
     setRun(null);
     setError(null);
     setPinnedCmd('');
-    getRun(storedTarget)
-      .then(r => alive && setRun(r))
-      .catch(e => alive && setError(String(e?.message || e)));
-    return () => { alive = false; };
-  }, [storedTarget]);
+    if (shareNow) {
+      getPublicRun(shareNow)
+        .then(r => alive && setRun(r))
+        .catch(e => alive && setError(String(e?.message || e)));
+    } else {
+      getRun(storedTarget)
+        .then(r => alive && setRun(r))
+        .catch(e => alive && setError(String(e?.message || e)));
+    }
+    return () => {
+      if (shareNow) {
+        // same-token re-run (hook sync) keeps the fetch; any real route change
+        // invalidates it.
+        if (parseShareToken() !== shareNow) alive = false;
+      } else {
+        alive = false;
+      }
+    };
+  }, [storedTarget, shareToken, isShare]);
 
   // Dashboard mode: follow the RunConsole island.
   useEffect(() => {
@@ -155,10 +199,10 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
   const liveToken = live ? live.startedAt : null;
   useEffect(() => { if (liveToken) setPinnedCmd(''); }, [liveToken]);
 
-  if (!live && !storedTarget && !dashboard) return null;
+  if (!live && !storedTarget && !isShare && !dashboard) return null;
 
   // Dashboard idle state: nothing live, no stored run selected → hint card.
-  if (dashboard && !live && !storedTarget) {
+  if (dashboard && !live && !storedTarget && !isShare) {
     return (
       <div className="dash-card">
         <div className="dash-card-head">
@@ -179,7 +223,10 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
 
   // ── Shared body: stored data or live data feed the same frames ─────────
   const isLive = !!live;
-  const cc = isLive ? (live.commandCharts || {}) : (disc?.commandCharts || {});
+  // commandCharts source: live → the console's discovery; share → the PUBLIC
+  // payload's server-resolved commandCharts (R4-c full-parity requirement);
+  // stored → discovery.
+  const cc = isLive ? (live.commandCharts || {}) : isShare ? (run?.commandCharts || {}) : (disc?.commandCharts || {});
   // Stored envelopes → display rows; each envelope is coerced against the
   // schema of ITS OWN command before flattening (multi-command runs).
   // Array json_responses (multiple records per server, e.g. the AD user list
@@ -259,32 +306,46 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
     <div className="dash-card">
       <div className="dash-card-head">
         <div className="d-flex align-items-center gap-2 flex-wrap">
-          {!dashboard && (
+          {!dashboard && !isShare && (
             <button type="button" className="btn btn-outline-secondary btn-sm" onClick={closeRun} aria-label="Close run detail, return to list">
               ✕
             </button>
           )}
-          <span className="dash-card-title">Run Detail</span>
-          <span className="font-monospace small">{isLive ? 'live run' : storedTarget}</span>
+          <span className="dash-card-title">{isShare ? 'Shared Run' : 'Run Detail'}</span>
+          <span className="font-monospace small">{isLive ? 'live run' : isShare ? `${shareToken.slice(0, 8)}…${shareToken.slice(-4)}` : storedTarget}</span>
           <span className={`badge rounded-pill ${statusBadge[1]}`}>{statusBadge[0]}</span>
         </div>
         <span className="dash-card-meta">
           {isLive
             ? 'live stream — progressive snapshots from the run console'
-            : <>
-              <a className="chip-link" href="/runs">Runs</a> / {storedTarget.slice(-14)}
-              {' · '}{dashboard ? 'most recent recorded run' : `GET /api/results/${storedTarget}`} · read-only
-            </>}
+            : isShare
+              ? 'public share view — token in the URL hash, no sign-in · GET /api/public/results/:token · read-only'
+              : <>
+                <a className="chip-link" href="/runs">Runs</a> / {storedTarget.slice(-14)}
+                {' · '}{dashboard ? 'most recent recorded run' : `GET /api/results/${storedTarget}`} · read-only
+              </>}
         </span>
+        {/* R4-c: stored mode only — the share action beside the meta line.
+            (ShareButton renders nothing on 401/404/503; open-legacy mode
+            answers 200 without a cookie, so it works in both auth states.) */}
+        {!isLive && !isShare && storedTarget && <ShareButton runId={storedTarget} variant="sm" />}
       </div>
 
       <div className="px-3 pb-3">
-        {error && (
-          <div className="alert alert-danger" role="alert">
-            Could not load run {storedTarget}: {error}
+        {isShare && (
+          <div className="alert alert-secondary d-flex align-items-center" role="note">
+            <span>Shared run — public view</span>
+            <a className="chip-link ms-auto" href="/login">Sign in</a>
           </div>
         )}
-        {!isLive && !run && !error && <div className="text-secondary small">Loading run…</div>}
+        {error && (
+          <div className="alert alert-danger" role="alert">
+            {isShare
+              ? `Could not open this shared run: ${error}`
+              : `Could not load run ${storedTarget}: ${error}`}
+          </div>
+        )}
+        {!isLive && !run && !error && <div className="text-secondary small">{isShare ? 'Loading shared run…' : 'Loading run…'}</div>}
 
         {(isLive || run) && (
           <>
@@ -371,7 +432,12 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
               </div>
             </div>
 
-            {/* Map thumbnail of the included sites */}
+            {/* Map thumbnail of the included sites. Share (public) mode keeps
+                the card but renders the site list instead of the Leaflet
+                map: the map would fire discovery (401 for an anonymous
+                viewer — console noise) and external tile requests; the
+                names ARE the card's data. Table/chart/calendar parity is
+                unaffected (decision 10). */}
             {siteNames.length > 0 && (
               <div className="dash-card">
                 <div className="dash-card-head">
@@ -379,7 +445,13 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
                   <span className="dash-card-meta">{siteNames.join(', ')}</span>
                 </div>
                 <div className="px-3 pb-3">
-                  <WorldMap fallback={fallback} siteFilter={siteNames} height={240} />
+                  {isShare ? (
+                    <div className="d-flex flex-wrap gap-2">
+                      {siteNames.map(s => <span key={s} className="chip">{s}</span>)}
+                    </div>
+                  ) : (
+                    <WorldMap fallback={fallback} siteFilter={siteNames} height={240} />
+                  )}
                 </div>
               </div>
             )}
