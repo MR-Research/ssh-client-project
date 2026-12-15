@@ -53,13 +53,16 @@ function restoreEnv(saved) {
 
 function startApp(env, { writeServersFixture } = {}) {
   const saved = snapshotEnv();
-  let serversBackup = null;
+  let serversTmp = null;
   for (const k of Object.keys(process.env)) delete process.env[k];
   Object.assign(process.env, env);
   if (writeServersFixture) {
-    const p = path.join(PROJECT_ROOT, 'servers.json');
-    serversBackup = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null;
-    fs.writeFileSync(p, JSON.stringify(writeServersFixture, null, 2), 'utf8');
+    // M3 hygiene: NEVER overwrite the repo's servers.json (gitignored, and a
+    // crash mid-run would leave it replaced). Write an ephemeral fixture and
+    // point SERVERS_FILE at it — the supported override (server.js:66-68).
+    serversTmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'r4-auth-')), 'servers.json');
+    fs.writeFileSync(serversTmp, JSON.stringify(writeServersFixture, null, 2), 'utf8');
+    process.env.SERVERS_FILE = serversTmp;
   }
   jest.resetModules();
   const serverMod = require('../server.js');
@@ -71,8 +74,7 @@ function startApp(env, { writeServersFixture } = {}) {
         baseUrl: `http://127.0.0.1:${httpServer.address().port}`,
         teardown: async () => {
           await new Promise(r => httpServer.close(r));
-          if (serversBackup !== null) fs.writeFileSync(path.join(PROJECT_ROOT, 'servers.json'), serversBackup, 'utf8');
-          else if (fs.existsSync(path.join(PROJECT_ROOT, 'servers.json'))) fs.unlinkSync(path.join(PROJECT_ROOT, 'servers.json'));
+          if (serversTmp) fs.rmSync(path.dirname(serversTmp), { recursive: true, force: true });
           restoreEnv(saved);
         }
       });

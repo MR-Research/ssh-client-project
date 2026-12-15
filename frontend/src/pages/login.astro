@@ -77,7 +77,15 @@ const title = 'Sign in — SSH Ops Dashboard';
         // honored — '/…' but never '//host' (protocol-relative) or anything
         // with a scheme; anything else falls back to '/'.
         var rawNext = new URLSearchParams(window.location.search).get('next') || '';
-        var next = /^\/(?!\/)/.test(rawNext) ? rawNext : '/';
+        // Reject '//host', '/\host' (browsers treat '\' as '/' in special
+        // schemes), and anything resolving off-origin — belt and braces.
+        function safeNext(v) {
+          if (!/^\/(?![\/\\])/.test(v)) return '/';
+          try {
+            return new URL(v, window.location.origin).origin === window.location.origin ? v : '/';
+          } catch (e) { return '/'; }
+        }
+        var next = safeNext(rawNext);
 
         var form = document.getElementById('login-form');
         var alertBox = document.getElementById('login-alert');

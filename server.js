@@ -1110,8 +1110,9 @@ function runHandler(req, res) {
       });
     } else {
       tracker(selectionLib.envelopeForSkip(pair.server, pair.command, { command_list: [pair.command], commandName: pair.command }));
-      const sk = plan.skipped.find(s => s.server === pair.server.name && s.command === pair.command);
-      if (sk) tracker.addSkipped(sk);
+      // Attribute from THIS pair's server (duplicate server names across
+      // sites would misattribute a name-based find()).
+      tracker.addSkipped({ server: pair.server.name, siteId: pair.server.siteId, command: pair.command, reason: 'not_allowed' });
       pending--;
       if (pending <= 0) res.end();
     }
@@ -1121,7 +1122,28 @@ function runHandler(req, res) {
 // GET /run + POST /run alias (an oversized POST body trips the express.json
 // 32kb limit and is rejected by Express before runHandler runs).
 app.get('/run', runHandler);
-app.post('/run', express.json({ limit: '32kb' }), runHandler);
+app.post(
+  '/run',
+  express.json({
+    limit: '32kb',
+    // Frozen R4-b shape: malformed/oversized bodies get the same JSON error
+    // contract as every other selection failure (not Express HTML).
+    type: () => true
+  }),
+  (err, req, res, next) => {
+    if (err && (err.type === 'entity.parse.failed' || err.type === 'entity.too.large' || err instanceof SyntaxError)) {
+      return res.status(err.type === 'entity.too.large' ? 413 : 400).json({
+        success: false,
+        reason: err.type === 'entity.too.large' ? 'selection.too_large' : 'selection.invalid_body',
+        message: err.type === 'entity.too.large'
+          ? 'request body exceeds the 32kb limit — use GET /run or narrow the selection'
+          : 'request body is not valid JSON'
+      });
+    }
+    next(err);
+  },
+  runHandler
+);
 
 // ── Past runs (read-only) ──────────────────────────────────────────────
 // Exempt from requireJsonFormat (consistent with the root endpoint): these are

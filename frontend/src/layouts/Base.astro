@@ -192,7 +192,17 @@ const sidebarInner = (mobile = false) => `
               var name = r.b.user.displayName || r.b.user.username;
               if (chip) {
                 chip.title = name;
-                chip.innerHTML = '<span class="avatar-sm" aria-hidden="true">' + initialsOf(name) + '</span><span>' + name + '</span>';
+                chip.innerHTML = '<span class="avatar-sm" aria-hidden="true">' + initialsOf(name) + '</span><span>' + name + '</span>'
+                  + '<button type="button" class="chip-link" id="logout-btn" style="font-size:12px;color:#6c757d" title="Sign out">Sign out</button>';
+                var lb = document.getElementById('logout-btn');
+                if (lb) lb.addEventListener('click', function () {
+                  fetch('/api/auth/logout?format=json', { method: 'POST', credentials: 'same-origin' })
+                    .then(function () {
+                      var next = encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
+                      window.location.replace('/login?next=' + next);
+                    })
+                    .catch(function () { window.location.replace('/login'); });
+                });
               }
               setSidebar(name, initialsOf(name));
             } else {

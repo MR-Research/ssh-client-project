@@ -76,7 +76,10 @@ export default function CalendarWidget({ rows = [], field = '', height = 300, di
       const epoch = parseDateValue(raw);
       if (epoch == null) return;
       const label = r.label || r.serverId || r.host || r.DisplayName || r.UserName || `row ${i + 1}`;
-      out.push({ id: i, epoch, label, site: r.site || '', raw });
+      const site = r.site || '';
+      // Stable identity across live updates: content key, not row position
+      // (row order shifts as streaming results append/replace).
+      out.push({ id: `${site}\u0000${label}\u0000${epoch}`, epoch, label, site, raw });
     });
     out.sort((a, b) => a.epoch - b.epoch);
     return out;

@@ -551,8 +551,12 @@ export default function ChartHost({
                 custom: ({ dataPointIndex }) => {
                   const v = groupedData[dataPointIndex];
                   const n = counts[dataPointIndex];
+                  // Categories come from fleet script output — Apex renders
+                  // custom-tooltip HTML, so escape before interpolating.
+                  const cat = String(categories[dataPointIndex] ?? '').replace(/[&<>"']/g,
+                    c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
                   return `<div class="apexcharts-tooltip light"><div class="apexcharts-tooltip-text series-text">`
-                    + `<b>${categories[dataPointIndex]}: ${v == null ? '—' : v}${isPct ? '%' : ''}</b>`
+                    + `<b>${cat}: ${v == null ? '—' : v}${isPct ? '%' : ''}</b>`
                     + ` <span style="color:#6c757d">(${n} server${n === 1 ? '' : 's'})</span>`
                     + `</div></div>`;
                 }
