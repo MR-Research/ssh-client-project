@@ -1,6 +1,6 @@
 # MODIFICATIONS PLAN — ROUND 4
 
-Status: **IN PROGRESS** — Wave 1 dispatched (L1 schema ∥ L2 selection-backend); item-9 veto applied (public view = full visualization)
+Status: **COMPLETE** — 13/13 items implemented; verifier 28/28 acceptance PASS; reviewer fix-then-ship findings all resolved (419d42b); 19 suites / 329 tests green.
 Scope: 13 items (unicode fix, calendar navigation + listview, schema contract R4-a, command-filter bug, layout unification, run-selection redesign + arbitrary combinations, login + public sharing).
 Contract naming: Round-3 already froze `C4` (filter state) — Round-4 contracts are named **R4-a … R4-d** to avoid collision.
 
