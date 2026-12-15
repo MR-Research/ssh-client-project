@@ -33,7 +33,8 @@
 //
 // EXECUTION SELECTION vs DISPLAY FILTERS: the `selection` state
 // ({ commands, sites, servers } — the frontend mirror of lib/selection.js;
-// togglePicker enforces the sites/servers mutual exclusivity) drives WHAT IS
+// togglePicker is a pure per-facet toggle; sites⊆servers containment is
+// enforced at plan time (R4-b-2: selection.sites_not_covering)) drives WHAT IS
 // EXECUTED: Start builds the URL via api.runSelectionUrl(selection) →
 // GET /run, which streams NDJSON exactly like the legacy /sites endpoints
 // (400 bodies { success:false, reason, message, details? } surface through

@@ -311,8 +311,6 @@ describe('run-selection /run endpoint (R4-b, failure paths — no mock, no SSH)'
   // planning succeeds and the run streams 200 with one envelope for the
   // selected server (127.0.0.1:1 refused → error envelope, the same
   // sanctioned-loopback 200-stream pattern as the /sites* pins above).
-  // WRITTEN-PENDING L8: red until lib/selection.js drops the exclusion
-  // branch (the mirror still 400s mutually_exclusive on this combo).
   test('FLIP: GET /run?format=json&sites=TEST001&servers=T1 → 200 contained run (was selection.mutually_exclusive)', async () => {
     // commands pinned explicitly: with all commands the fixture server would
     // get one pair PER command (skips included) — this pin asserts the

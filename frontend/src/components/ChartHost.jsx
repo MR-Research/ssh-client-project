@@ -224,7 +224,18 @@ export default function ChartHost({
                   size: '74%',
                   labels: {
                     show: true,
-                    total: { show: true, label: 'received', fontSize: '11px' },
+                    // Honest center: the RECEIVED slice itself — Apex's default
+                    // center formatter sums the series (received+succeeded+failed
+                    // ≈ 2x received), which would lie under a 'received' label.
+                    total: {
+                      show: true,
+                      label: 'received',
+                      fontSize: '11px',
+                      formatter: w => {
+                        const i = spec.labels.indexOf('Received');
+                        return i >= 0 ? w.globals.series[i] : 0;
+                      }
+                    },
                     fontSize: '16px', color: '#343a40'
                   }
                 }
