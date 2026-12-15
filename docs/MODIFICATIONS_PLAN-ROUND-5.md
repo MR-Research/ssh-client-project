@@ -23,12 +23,13 @@ Baseline: 19 jest suites / 329 tests green (branch HEAD `3a4bb78`+).
 - `selectionLabel`/`selectionQuery` wording unchanged (facets already serialize independently); banner comments updated.
 - Spec-resolution loop lifted into a private shared helper in BOTH mirrors (zero behavior change for the servers-only path; parity-gated).
 
-### R5-2 — measured strip anchor
+### R5-2 — `--app-bottombar-h` becomes the measured strip height (user-directed simplification)
 
-- NEW CSS var `--bar-top-offset` (default = `--app-bottombar-h`; written by RunConsole via ResizeObserver on the strip element, on `document.documentElement`).
-- `.bottombar-drawer` + `.rc-picker` anchor `bottom: var(--bar-top-offset)`; <768px `max-height: calc(100vh - var(--bar-top-offset) - 70px)` for both.
-- Strip drop the `height:'auto'` inline override (single source of truth = natural height); `.main-col` keeps the legacy var as padding fallback.
-- Root cause documented: static-var panel anchoring vs the strip's dynamic growth when the blocked-pair warning row appears (and <768px wrap).
+- `--app-bottombar-h` is no longer a static design token: RunConsole writes the strip's **measured** height into it (`document.documentElement.style --app-bottombar-h = <strip>.offsetHeight px`) on mount and via ResizeObserver + window resize. The static `:root` literals (124px / 58px ≥768px) remain only as the pre-JS / no-JS fallback.
+- **De-circularize**: the strip itself must NOT derive its height from the var (`.bottombar-strip` drops `height: calc(var(--app-bottombar-h) - 2px)` → natural `height:auto`), and the `height:'auto'` inline override dies with it. Strip height is measured; every consumer reads it.
+- Consumers automatically get the fix: `.bottombar-drawer` + `.rc-picker` `bottom: var(--app-bottombar-h)`, the <768px `max-height: calc(100vh - var(--app-bottombar-h) - 70px)` calcs, and `.main-col.has-bottombar` padding — all already reference the var.
+- Guard `typeof ResizeObserver !== 'undefined'` (falls back to resize-listener + a set() on warning-row state change).
+- Root cause documented: panels anchored to a static height token while the strip grew dynamically (blocked-pair warning row, <768px wrap).
 
 ### R5-3 — 3-slice summary donut
 
@@ -54,7 +55,7 @@ Parent applying: this plan doc + R4-b-2 addendum line in `docs/MODIFICATIONS_PLA
 - `selection-parity.test.js`: toggle fixtures re-commented (equality pins stay valid); NEW plan fixtures `{sites:['S2'],servers:['WIN-A']}` (not covered) and `{sites:['S1'],servers:['WIN-A','S2/WIN-B']}` (mixed); existing `{sites:['S1'],servers:['WIN-A']}` fixture auto-re-pins to ok.
 - `api-endpoints.test.js`: the old `sites+servers → 400` pin FLIPS to a contained-OK assumption; new 400 pin moves to the 2-site mock topology (`sites=RUN-A&servers=RUN-B/WB` → `selection.sites_not_covering`, deterministic, fails at planning — no SSH).
 - `summary-pie.test.js`: 4→3 slice order pins, colors `['#6610f2','#198754','#dc3545']`, allZero `[0,0,0]`, expected-null case collapses, NEW intent pin "summaryQuartet drops `expected`".
-- Item 2: no jest pins exist (grep-clean); verified via Playwright: `pickerRect.bottom <= stripRect.top` (and drawer) at ≥768px and <768px, with and without the warning row.
+- Cross-lane frozen handoffs (from the design report, as amended above): code `sites_not_covering` + message/details (§R4-b-2), `togglePicker` independence, **measured `--app-bottombar-h`** (R5-2, user-directed), 3-slice donut + `'received'` center label (R5-3).
 
 ## 3. Parent resolutions of the report's open questions (vetoable)
 
@@ -62,9 +63,11 @@ Parent applying: this plan doc + R4-b-2 addendum line in `docs/MODIFICATIONS_PLA
 2. **New 400 pin on the 2-site mock topology (RUN-A/RUN-B)** — CONFIRMED: the old TEST001/T1 combo becomes legitimately contained, so the pin must live where a non-contained combo exists.
 3. **KPI Expected card stays** — CONFIRMED (item text: "Remove expected from the pie chart"; KPI/manifest untouched).
 4. **70px topbar allowance cleanup** — SKIPPED (out of minimal scope; noted as future cosmetic).
+5. **Item 2 implementation shape** — user-directed: re-use `--app-bottombar-h` itself as the measured height (no second `--bar-top-offset` var); strip height measured, never derived from the var. Supersedes the design report's §2.2 measured-top-variable proposal.
 
 ## 4. Verification gates
 
+- Item 2: no jest pins exist (grep-clean); measured-var behavior verified via Playwright only.
 - `npx jest --forceExit --runInBand` green (329 baseline ± pin rewrites + new cases).
 - `npm run frontend:build` clean.
 - Playwright acceptance (mock topology, sanctioned hosts): picker shows Servers filtered under a selected site; combined run executes exactly the subset (manifest `selection` records both facets); invalid combo (server picked outside sites via direct API) → frozen 400 surfaced as `reason — message`; panel flush with strip in all four states (drawer/picker × warning on/off, ≥768px and 375px); summary donut renders 3 slices, center = received, KPI Expected intact; zero console errors.
