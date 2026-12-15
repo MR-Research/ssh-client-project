@@ -118,3 +118,8 @@ Gate: build + jest green per lane / at wave end.
 - `npm run frontend:build` clean.
 - Playwright acceptance (mock topology, sanctioned hosts only): zero console errors; each of the 13 items has at least one automated assertion.
 - Independent reviewer agent over the full diff before declaring complete.
+## Addendum (Round-5)
+
+R4-b's sites⊕servers mutual exclusion is SUPERSEDED by the containment rule in docs/MODIFICATIONS_PLAN-ROUND-5.md
+(`selection.sites_not_covering` replaces `selection.mutually_exclusive`; servers may be selected alongside sites as a subset).
+Decision-1 of ROUND-4 §3 (all-four summary slices) is likewise superseded by ROUND-5 item 3 (3-slice Received/Succeeded/Failed donut).
