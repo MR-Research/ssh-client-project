@@ -93,55 +93,53 @@ function upsertUser(usersFile, { username, displayName, role, password }) {
   return { username, created: !existing, entry, usersFile };
 }
 
-/** Hidden one-shot password prompt (TTY: raw mode, no echo; else plain line). */
-function promptHidden(question) {
-  return new Promise(resolve => {
-    if (process.stdout.isTTY) {
-      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-      process.stdout.write(question);
-      let input = '';
-      let done = false;
-      try {
-        process.stdin.setRawMode(true);
-      } catch (e) {
-        // non-interactive stdin (piped) — fall through to a plain line read
-        process.stdin.resume();
-        process.stdin.on('data', d => { input += d; });
-        process.stdin.on('end', () => { if (!done) { done = true; rl.close(); resolve(input.replace(/(\r\n|\n|\r)/g, '')); } });
-        return;
-      }
-      process.stdin.pause();
-      process.stdin.on('data', data => {
-        for (const ch of data.toString('utf8')) {
-          if (ch === '\r' || ch === '\n') {
-            process.stdin.resume();
-            rl.close();
-            process.stdout.write('\n');
-            if (!done) { done = true; resolve(input); }
-            return;
-          }
-          if (ch === '\u007f' || ch === '\b') {
-            if (input.length) { input = input.slice(0, -1); process.stdout.write('\b \b'); }
-            continue;
-          }
-          if (ch >= ' ' && ch !== '\t') { input += ch; process.stdout.write('*'); }
-        }
-      });
-      rl.on('close', () => {
-        if (!done) { done = true; process.stdout.write('\n'); resolve(input); }
-      });
-    } else {
-      let input = '';
-      process.stdout.write(question);
-      // EOF already seen (e.g. fully piped stdin after a prior prompt) —
-      // resolve immediately instead of hanging the process.
-      if (process.stdin.readable === false) { resolve(''); return; }
-      process.stdin.resume();
-      process.stdin.setEncoding('utf8');
-      process.stdin.on('data', d => { input += d; });
-      process.stdin.on('end', () => { process.stdout.write('\n'); resolve(input.replace(/(\r\n|\n|\r)/g, '')); });
-    }
+// Shared (muted) readline interface + line queue. A single persistent
+// 'line' listener feeds a queue, so lines that arrive BEFORE a prompt
+// attaches (piped input delivers both passwords in one synchronous chunk)
+// are never lost; in TTY sessions the queue is simply always empty.
+let sharedRl = null;
+const lineQueue = [];
+let waitingResolve = null;
+
+function ensurePromptRl() {
+  if (sharedRl && !sharedRl.closed) return sharedRl;
+  sharedRl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  // Mute EVERYTHING the interface would write (key echo, history, etc.).
+  sharedRl._writeToOutput = () => {};
+  sharedRl.on('line', line => {
+    const v = String(line == null ? '' : line).replace(/\r$/, '').trim();
+    if (waitingResolve) { const r = waitingResolve; waitingResolve = null; r(v); }
+    else lineQueue.push(v);
   });
+  sharedRl.on('close', () => {
+    // EOF with a prompt pending → empty (callers treat '' as abort).
+    if (waitingResolve) { const r = waitingResolve; waitingResolve = null; r(''); }
+  });
+  return sharedRl;
+}
+
+/**
+ * Hidden one-shot password prompt (muted-readline pattern). Output is
+ * swallowed so characters never echo; the interface and its queue outlive
+ * individual prompts.
+ */
+function promptHidden(question) {
+  process.stdout.write(question);
+  ensurePromptRl();
+  if (lineQueue.length) {
+    const v = lineQueue.shift();
+    process.stdout.write('\n');
+    return Promise.resolve(v);
+  }
+  return new Promise(resolve => { waitingResolve = resolve; });
+}
+
+/** Release the shared interface (tests / teardown). */
+function closePromptRl() {
+  if (sharedRl && !sharedRl.closed) sharedRl.close();
+  sharedRl = null;
+  lineQueue.length = 0;
+  waitingResolve = null;
 }
 
 function parseArgs(argv) {
@@ -214,4 +212,4 @@ if (require.main === module) {
   main().catch(e => { console.error(`add-user: ${e.message}`); process.exit(1); });
 }
 
-module.exports = { hashPassword, upsertUser, promptHidden, main, USERS_FILE, ROLES };
+module.exports = { hashPassword, upsertUser, promptHidden, closePromptRl, main, USERS_FILE, ROLES };
