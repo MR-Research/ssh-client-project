@@ -26,6 +26,13 @@ const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 
+// Load the repo-root .env BEFORE any env-sensitive module captures config
+// (npm run does NOT source .env; without this the AUTH_SECRET warning fires
+// even when the secret is correctly configured in .env — same pattern as
+// server.js's dotenv bootstrap, resolved from THIS file's location so the
+// check works from any CWD).
+require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+
 const authLib = require('../lib/auth');
 
 const USERS_FILE = authLib.USERS_FILE;
