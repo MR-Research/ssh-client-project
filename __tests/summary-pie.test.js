@@ -1,16 +1,19 @@
 'use strict';
 
 /**
- * R4 item 9 — frontend/src/lib/chart-summary.js (pure ESM; exercised via a
- * node child process, same pattern as envelope-rows.test.js):
- *   summaryQuartet drops null/undefined entries;
+ * R4 item 9 / R5-3 — frontend/src/lib/chart-summary.js (pure ESM; exercised
+ * via a node child process, same pattern as envelope-rows.test.js):
+ *   summaryQuartet keeps the export name but reduces to the THREE plotted
+ *   pie keys (R5-3): Expected is a KPI/manifest concept only and is dropped
+ *   as an unknown key, along with null/undefined/non-finite values;
  *   summaryPieSpec → { labels, series, colors, empty } with
- *   - 4-slice canonical order Expected → Received → Succeeded → Failed when
- *     all values are present,
+ *   - 3-slice canonical order Received → Succeeded → Failed when all values
+ *     are present,
  *   - one fewer slice when a value is null/undefined,
  *   - empty: true when every present slice is ≤ 0 (or nothing is present),
- *   - no nulls in series, colors.length === labels.length (palette reuse:
- *     PALETTE[0]/PALETTE[1] + SUCCESS_COLOR #198754 + ERROR_COLOR #dc3545).
+ *   - no nulls in series, colors.length === labels.length (named colors:
+ *     PALETTE[1] #6610f2 + SUCCESS_COLOR #198754 + ERROR_COLOR #dc3545 —
+ *     #0d6efd is NOT re-indexed into the donut).
  */
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -22,11 +25,8 @@ import { summaryQuartet, summaryPieSpec } from './frontend/src/lib/chart-summary
 
 const out = {};
 
-// Full quartet → 4 slices in canonical order.
+// Full quartet input → Expected DROPPED at the pie layer; 3 canonical slices.
 out.full = summaryPieSpec({ expected: 4, received: 3, succeeded: 2, failed: 1 });
-
-// expected null → 3 slices (the live-run shape: no expected yet).
-out.expectedNull = summaryPieSpec({ expected: null, received: 3, succeeded: 2, failed: 1 });
 
 // undefined entries drop too; aligned colors.
 out.succeededUndefined = summaryPieSpec({ expected: 4, received: 3, succeeded: undefined, failed: 0 });
@@ -40,13 +40,14 @@ out.none = summaryPieSpec({ expected: null, received: undefined, succeeded: null
 // Mixed positive + non-positive → NOT empty.
 out.mixed = summaryPieSpec({ received: 5, failed: 0 });
 
-// Unknown keys are ignored; quartet keeps canonical order, drops nulls.
-out.quartet = summaryQuartet({ expected: null, received: 3, succeeded: 2, failed: 0, junk: 99 });
+// Unknown keys are ignored; quartet drops non-pie keys (expected!) + nulls,
+// keeps canonical order of the plotted keys.
+out.quartet = summaryQuartet({ expected: 4, received: 3, succeeded: 2, failed: 0, junk: 99 });
 
 process.stdout.write(JSON.stringify(out));
 `;
 
-describe('chart-summary.summaryPieSpec (R4 item 9)', () => {
+describe('chart-summary.summaryPieSpec (R4 item 9 / R5-3)', () => {
   let out;
   beforeAll(() => {
     const stdout = execFileSync(
@@ -57,27 +58,22 @@ describe('chart-summary.summaryPieSpec (R4 item 9)', () => {
     out = JSON.parse(stdout);
   }, 30000);
 
-  test('all four values present → 4 slices in canonical order', () => {
-    expect(out.full.labels).toEqual(['Expected', 'Received', 'Succeeded', 'Failed']);
-    expect(out.full.series).toEqual([4, 3, 2, 1]);
+  test('expected is never a slice: 4-key input plots 3 slices in canonical order', () => {
+    expect(out.full.labels).toEqual(['Received', 'Succeeded', 'Failed']);
+    expect(out.full.series).toEqual([3, 2, 1]);
     expect(out.full.empty).toBe(false);
   });
 
-  test('null expected → 3 slices (live-run shape)', () => {
-    expect(out.expectedNull.labels).toEqual(['Received', 'Succeeded', 'Failed']);
-    expect(out.expectedNull.series).toEqual([3, 2, 1]);
-  });
-
   test('undefined entries drop, colors stay aligned with labels', () => {
-    expect(out.succeededUndefined.labels).toEqual(['Expected', 'Received', 'Failed']);
-    expect(out.succeededUndefined.series).toEqual([4, 3, 0]);
+    expect(out.succeededUndefined.labels).toEqual(['Received', 'Failed']);
+    expect(out.succeededUndefined.series).toEqual([3, 0]);
     expect(out.succeededUndefined.colors).toHaveLength(out.succeededUndefined.labels.length);
     expect(out.succeededUndefined.empty).toBe(false);
   });
 
   test('all slices ≤ 0 → empty: true (zeroes are kept, nothing is null)', () => {
     expect(out.allZero.empty).toBe(true);
-    expect(out.allZero.series).toEqual([0, 0, 0, 0]);
+    expect(out.allZero.series).toEqual([0, 0, 0]);
     expect(out.allZero.series.some(v => v === null)).toBe(false);
   });
 
@@ -94,17 +90,17 @@ describe('chart-summary.summaryPieSpec (R4 item 9)', () => {
   });
 
   test('no nulls in series; colors.length === labels.length (all cases)', () => {
-    for (const spec of [out.full, out.expectedNull, out.succeededUndefined, out.allZero, out.none, out.mixed]) {
+    for (const spec of [out.full, out.succeededUndefined, out.allZero, out.none, out.mixed]) {
       expect(spec.series.some(v => v === null || v === undefined)).toBe(false);
       expect(spec.colors).toHaveLength(spec.labels.length);
     }
   });
 
-  test('success/failure slices use SUCCESS_COLOR / ERROR_COLOR from theme', () => {
-    expect(out.full.colors).toEqual(['#0d6efd', '#6610f2', '#198754', '#dc3545']);
+  test('named slice colors: Received #6610f2, Succeeded #198754, Failed #dc3545', () => {
+    expect(out.full.colors).toEqual(['#6610f2', '#198754', '#dc3545']);
   });
 
-  test('summaryQuartet drops null/undefined and unknown keys (canonical order)', () => {
+  test('summaryQuartet drops expected (non-pie) + junk + nulls, keeps canonical order (R5-3 intent pin)', () => {
     expect(out.quartet).toEqual({ received: 3, succeeded: 2, failed: 0 });
   });
 });

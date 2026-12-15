@@ -301,17 +301,36 @@ const sidebarInner = (mobile = false) => `
       .prog-track { background: #e9ecef; border: 1px solid #dee2e6; border-radius: 6px; height: 10px; overflow: hidden; }
       .prog-fill { background: #6c757d; border-radius: 5px; height: 100%; }
 
-      /* Bottom bar shell (round 3, item 3) — fixed sibling of the sticky
-         top bar. --app-bottombar-h is the strip height: .main-col reserves
-         it as padding-bottom so nothing is occluded at scroll end; the strip
-         itself is exactly that tall and the drawer sits directly above it
-         (bottom: var(--app-bottombar-h)). Two-row strip <md, one row at md+.
+      /* Bottom bar shell (round 3, item 3; R5-2: MEASURED height). --app-
+         bottombar-h is the bar's MEASURED total height: RunConsole writes it
+         onto document.documentElement (mount + ResizeObserver on .bottombar,
+         window-resize / warning-row fallback) — the drawer and picker anchor
+         on it (bottom: var(--app-bottombar-h)), as do the <768px max-height
+         calcs and .main-col's padding-bottom, so every consumer tracks the
+         bar's real extent. The static :root literals below are the pre-JS /
+         no-JS fallback ONLY — the strip itself never derives its height from
+         the var (height:auto always, below).
+         R5-2 root cause (measured in-browser, mock topology, 1280×900):
+         with the blocked-pair warning row shown the bar renders TALLER than
+         the static 58px token — contributor breakdown, 109px measured bar:
+         2px .bottombar border-top + 12px strip padding + 31px trigger-button
+         row + 4px row gap + 21px '⚠ not allowed…' warning row + 4px row gap
+         + 31px wrapped .rc-strip-side row = 109px vs 58px var (51px panel
+         overlap); at 375px the warning row wraps to two lines (42px) → 169px
+         bar vs 124px var (45px overlap). Before R5-2 the strip was pinned to
+         calc(var − 2px) and released only via RunConsole's inline height:auto
+         when the warning row appeared — either way the panels anchored on the
+         static token overlapped the rendered bar. Measured var after the fix:
+         1280px → 58px clean / 109px warned; 375px → 124px* clean (natural
+         80px is under the fallback; var tracks it once JS measures) / 169px
+         warned (*pre-JS fallback value, JS immediately writes the measured
+         80px).
          z-index 1030: above the top bar (1020), the fixed sidebar (1025)
          and Leaflet panes/controls (≤1000); below offcanvas (1045) and
          modals (≥1050). At lg+ the sidebar is fixed, so the bar and drawer
          are offset by its width (220px, 64px when collapsed). */
-      :root { --app-bottombar-h: 124px; }
-      @media (min-width: 768px) { :root { --app-bottombar-h: 58px; } }
+      :root { --app-bottombar-h: 124px; } /* pre-JS / no-JS fallback (R5-2) */
+      @media (min-width: 768px) { :root { --app-bottombar-h: 58px; } } /* idem */
       .bottombar { position: fixed; bottom: 0; left: 0; right: 0; z-index: 1030; background: #ffffff; border-top: 2px solid #dee2e6; }
       @media (min-width: 992px) {
         .bottombar { left: 220px; transition: left .2s ease; }
@@ -319,9 +338,15 @@ const sidebarInner = (mobile = false) => `
       }
       .main-col.has-bottombar { padding-bottom: var(--app-bottombar-h); }
 
-      /* Strip — the always-visible control row (Start/Stop, scope, command,
-         status dot, counters, chevron). */
-      .bottombar-strip { height: calc(var(--app-bottombar-h) - 2px); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 12px; }
+      /* Strip — the always-visible control row (Start/Stop, triggers,
+         status dot, counters, chevron). R5-2: height is NATURAL (auto) — it
+         no longer derives from --app-bottombar-h (the old
+         height: calc(var(--app-bottombar-h) - 2px) enforcement is removed:
+         the strip's real content — 31px buttons + 12px padding + the wrap
+         rows, incl. the '⚠ not allowed…' row when blocked pairs exist —
+         exceeded the enforced value and the var now tracks the MEASURED bar
+         instead (RunConsole writes it); see the shell comment above. */
+      .bottombar-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 12px; }
       .rc-strip-main { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; }
       .rc-strip-main select { flex: 1 1 0; min-width: 0; }
       .rc-strip-side { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
@@ -352,10 +377,12 @@ const sidebarInner = (mobile = false) => `
 
       /* R4 round-4: run picker — the run-selection panel (#rc-picker).
          Fixed, anchored above the bottom bar: geometry rules copied from
-         .bottombar-drawer (bottom offset, ≤45vh internal scrolling,
-         z-index 1030, same sidebar left offsets, near-full-height on small
-         screens). RunConsole's single `panel` state keeps it mutually
-         exclusive with the details drawer. No structural bar changes. */
+         .bottombar-drawer (bottom offset — the MEASURED bar height since
+         R5-2, ≤45vh internal scrolling, z-index 1030, same sidebar left
+         offsets, near-full-height on small screens). RunConsole's single
+         `panel` state keeps it mutually exclusive with the details drawer
+         (panel exclusivity only — the sites/servers facets coexist,
+         R4-b-2). No structural bar changes. */
       .rc-picker { position: fixed; left: 0; right: 0; bottom: var(--app-bottombar-h); z-index: 1030; max-height: 45vh; overflow: hidden; display: flex; flex-direction: column; background: #ffffff; border-top: 2px solid #dee2e6; box-shadow: 0 -6px 16px rgba(33, 37, 41, 0.12); }
       @media (min-width: 992px) {
         .rc-picker { left: 220px; transition: left .2s ease; }

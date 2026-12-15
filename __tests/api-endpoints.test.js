@@ -305,12 +305,24 @@ describe('run-selection /run endpoint (R4-b, failure paths — no mock, no SSH)'
     expect(json.details.sites).toEqual(['NOPE']);
   }, 20000);
 
-  test('GET /run?format=json&sites=X&servers=Y returns 400 selection.mutually_exclusive', async () => {
-    const { status, body } = await httpGet(baseUrl + '/run?format=json&sites=TEST001&servers=T1');
-    expect(status).toBe(400);
-    const json = JSON.parse(body);
-    expect(json.reason).toBe('selection.mutually_exclusive');
-    expect(json.details).toEqual({ sites: ['TEST001'], servers: ['T1'] });
+  // R4-b-2 (Round-5) FLIP: the old pin asserted sites+servers →
+  // 400 selection.mutually_exclusive. Containment SUPERSEDES exclusion —
+  // this exact combo (T1 lives on TEST001) is now legitimately CONTAINED:
+  // planning succeeds and the run streams 200 with one envelope for the
+  // selected server (127.0.0.1:1 refused → error envelope, the same
+  // sanctioned-loopback 200-stream pattern as the /sites* pins above).
+  // WRITTEN-PENDING L8: red until lib/selection.js drops the exclusion
+  // branch (the mirror still 400s mutually_exclusive on this combo).
+  test('FLIP: GET /run?format=json&sites=TEST001&servers=T1 → 200 contained run (was selection.mutually_exclusive)', async () => {
+    // commands pinned explicitly: with all commands the fixture server would
+    // get one pair PER command (skips included) — this pin asserts the
+    // CONTAINMENT shape (exactly the selected server), not the command count.
+    const { status, body } = await httpGet(baseUrl + '/run?format=json&sites=TEST001&servers=T1&commands=get_server_stats');
+    expect(status).toBe(200);
+    const lines = serverLibRef.parseNDJSONWire(body);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].server.name).toBe('T1');
+    expect(lines[0]._ssh_status).toBe(false); // 127.0.0.1:1 refuses — loopback only, no real fleet
   }, 20000);
 
   test('GET /run?format=json&commandName=if returns 400 selection.unknown_command (reserved words never execute — fail closed)', async () => {
@@ -489,5 +501,57 @@ describe('run-selection /run endpoint (R4-b, happy paths — mock mode, 2-site f
     });
     expect(res.status).toBe(400);
     expect((await res.json()).success).toBe(false);
+  }, 20000);
+
+  // ── R4-b-2 (Round-5) containment pins — 2-site topology ─────────────────
+  // The old `sites+servers → 400 mutually_exclusive` pin FLIPPED (see the
+  // failure-paths describe above). It moved HERE because the non-contained
+  // case needs a second site: RUN-B/WB ∉ sites=[RUN-A] → fails at PLANNING
+  // with the frozen sites_not_covering contract (no SSH, no stream — mock
+  // mode regardless). The old combo is contained, so the success-side pin
+  // below locks the flip from the other direction.
+  test('FLIP-400: sites=RUN-A&servers=WB → 400 selection.sites_not_covering (WB lives on RUN-B)', async () => {
+    const { status, body } = await getRun('/run?format=json&sites=RUN-A&servers=WB');
+    expect(status).toBe(400);
+    const json = JSON.parse(body);
+    expect(json.success).toBe(false);
+    expect(json.reason).toBe('selection.sites_not_covering');
+    expect(json.message).toBe(
+      "Server(s) not on a selected site: WB — servers must be a subset of the selected sites' servers"
+    );
+    // Frozen details shape: uncovered specs + selected sites + resolved-ok pairs (none here).
+    expect(json.details).toEqual({ servers: ['WB'], sites: ['RUN-A'], covered: [] });
+  }, 20000);
+
+  test('FLIP-400 (qualified spec): sites=RUN-A&servers=RUN-B/WB → 400, qualifying form preserved in message/details', async () => {
+    const { status, body } = await getRun('/run?format=json&sites=RUN-A&servers=RUN-B/WB');
+    expect(status).toBe(400);
+    const json = JSON.parse(body);
+    expect(json.reason).toBe('selection.sites_not_covering');
+    expect(json.message).toBe(
+      "Server(s) not on a selected site: RUN-B/WB — servers must be a subset of the selected sites' servers"
+    );
+    expect(json.details).toEqual({ servers: ['RUN-B/WB'], sites: ['RUN-A'], covered: [] });
+  }, 20000);
+
+  test('FLIP-400 (mixed): sites=RUN-A&servers=WA,WB → 400; covered carries the resolved-ok pair, servers the uncovered specs', async () => {
+    const { status, body } = await getRun('/run?format=json&sites=RUN-A&servers=WA,WB');
+    expect(status).toBe(400);
+    const json = JSON.parse(body);
+    expect(json.reason).toBe('selection.sites_not_covering');
+    expect(json.message).toBe(
+      "Server(s) not on a selected site: WB — servers must be a subset of the selected sites' servers"
+    );
+    expect(json.details).toEqual({ servers: ['WB'], sites: ['RUN-A'], covered: [['RUN-A', 'WA']] });
+  }, 20000);
+
+  test('CONTAINED combo plans + streams: sites=RUN-A&servers=WA → 200, exactly the intersection executes', async () => {
+    const { status, body } = await getRun('/run?format=json&sites=RUN-A&servers=WA&commands=get_server_stats');
+    expect(status).toBe(200);
+    const lines = serverLibRef.parseNDJSONWire(body);
+    // sites=RUN-A ∩ servers=WA = {WA} × 1 command → one envelope, WA only (LA excluded).
+    expect(lines).toHaveLength(1);
+    expect(lines[0].server.name).toBe('WA');
+    expect(lines[0]._skipped).not.toBe(true);
   }, 20000);
 });

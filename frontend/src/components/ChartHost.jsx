@@ -6,12 +6,14 @@
 // command-level chart_type was removed from the schemas, so the per-field
 // type renders directly, no override. R4 item 9 adds a second mode:
 //   • mode 'field' (default, pinned command): per-field rendering below.
-//   • mode 'summary' (unpinned / "All commands"): a quartet donut built
-//     from the { expected, received, succeeded, failed } `summary` prop
+//   • mode 'summary' (unpinned / "All commands"): a 3-slice donut —
+//     R5-3: received / succeeded / failed (Expected is a KPI/manifest
+//     concept only, never a pie slice) — built from the `summary` prop
 //     (chart-summary.js) — the field <select> is hidden; explicit react-
 //     apexcharts v2 gotchas: top-level type="pie" + height props, remount
-//     key `summary:${JSON.stringify(summary)}` (values in the key force a
-//     clean remount on every counter change).
+//     key `summary:${JSON.stringify(summary)}` (summaryQuartet drops the
+//     non-pie keys, so the key covers the plotted values only — every
+//     counter change still forces a clean remount).
 // R4 item 7: a barplot field with fieldsDetailed `grouping_var` renders a
 // GROUPED barplot — categories are the target's values (reserved row tokens
 // site/server/platform/os, or a sibling metric field coerced via its declared
@@ -195,9 +197,9 @@ export default function ChartHost({
   let chart;
   if (mode === 'summary') {
     // R4 item 9 — FIRST branch (after all hooks, before the empty-data
-    // branches): quartet donut. Explicit react-apexcharts v2 props
-    // (type="pie" + height); values in the key force a clean remount on
-    // every counter change.
+    // branches): summary donut (3 slices: received / succeeded / failed —
+    // R5-3). Explicit react-apexcharts v2 props (type="pie" + height);
+    // values in the key force a clean remount on every counter change.
     const spec = summaryPieSpec(summary);
     if (!summary || spec.empty) {
       chart = (
@@ -222,7 +224,7 @@ export default function ChartHost({
                   size: '74%',
                   labels: {
                     show: true,
-                    total: { show: true, label: 'servers', fontSize: '11px' },
+                    total: { show: true, label: 'received', fontSize: '11px' },
                     fontSize: '16px', color: '#343a40'
                   }
                 }
@@ -694,7 +696,7 @@ export default function ChartHost({
       </div>
       <div className="small mb-2" style={{ color: '#6c757d' }}>
         {mode === 'summary'
-          ? 'summary view (all commands) — expected / received / succeeded / failed quartet'
+          ? 'summary view (all commands) — received / succeeded / failed donut'
           : field && TYPE_META[selType]
             ? `field type ${selType}${selEnum ? ` (enum: ${selEnum.join(' / ')})` : ''} drives the plot`
             : 'field chart_type resolves the plot (default: barplot)'}

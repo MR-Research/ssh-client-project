@@ -1,31 +1,54 @@
-// RunPicker (Round-4 item 11, contract R4-b) — the run-selection panel.
+// RunPicker (Round-4 item 11, contract R4-b → R4-b-2 containment) — the
+// run-selection panel.
 //
 // Pure props/callbacks: the `selection` state lives in RunConsole (the
-// frontend mirror of lib/selection.js — togglePicker enforces the
-// sites/servers mutual exclusivity, so the excluded combo is
-// unrepresentable from the UI). This component renders the fixed panel
-// (#rc-picker) anchored above the bottom bar — Base.astro `.rc-picker`
-// reuses the `.bottombar-drawer` geometry (bottom: var(--app-bottombar-h),
-// ≤45vh internal scrolling, z-index 1030, same sidebar offsets,
+// frontend mirror of lib/selection.js — togglePicker is a pure per-facet
+// toggle, no cross-clearing). R4-b-2: the Sites and Servers facets are
+// CO-ENABLED — containment, not exclusion: the backend runs exactly the
+// selected servers with the selected sites as guard + manifest.selection
+// audit metadata, and a chosen server outside every selected site fails the
+// plan as selection.sites_not_covering (frozen code/message/details in the
+// mirror — the footer surfaces it; Start stays disabled while the plan
+// fails). The coexistence invariant is enforced VISUALLY here:
+//   • the Servers section lists only site groups for the selected sites ∪
+//     the sites of the chosen server specs (qualified specs resolve by
+//     prefix; bare names resolve via discovery when possible — an
+//     ambiguous/multi-site name shows all matching sites defensively, and a
+//     spec no discovery entry matches contributes no group); a
+//     chosen-but-hidden server stays checked in the selection, removable via
+//     the header chips;
+//   • each Sites row carries a muted "(k selected)" annotation counting the
+//     selected servers that live on it;
+//   • the Servers "All" chip-link sets all VISIBLE (filtered) servers, not
+//     the full list;
+//   • while the plan fails sites_not_covering, the frozen uncovered hint —
+//     "⚠ N selected server(s) are not on a selected site — remove or add
+//     their site" (aria-live) — is shown in the Servers section.
+// This component renders the fixed panel (#rc-picker) anchored above the
+// bottom bar — Base.astro `.rc-picker` reuses the `.bottombar-drawer`
+// geometry (bottom: var(--app-bottombar-h) — the MEASURED bar height since
+// R5-2, ≤45vh internal scrolling, z-index 1030, same sidebar offsets,
 // near-full-height <768px) — and three facet <fieldset> sections:
 //   Commands — search filter + checkboxes from discovery.availableCommands.
 //     A command not allowed on part of the currently selected servers gets
 //     a muted "⚠ not allowed on N of M selected servers" suffix — it is NOT
 //     disabled (R4-b: the pair is skipped with a warning, the run streams 200).
-//   Sites — one checkbox per site (name + muted #id + server count). The
-//     section is disabled with an aria-live note while servers are selected.
+//   Sites — one checkbox per site (name + muted #id + server count), never
+//     disabled; the muted "(k selected)" suffix counts selected servers on
+//     the site while the servers facet is non-empty.
 //   Servers — grouped under site headers, searchable, muted platform
 //     suffix; duplicate-name servers are emitted as `siteId/name` (the
-//     qualifying form the backend requires for ambiguous names). The
-//     section is disabled with a mirrored note while sites are selected.
+//     qualifying form the backend requires for ambiguous names); group list
+//     filtered per R4-b-2 above.
 // Sticky footer: expected server-command pair count + blocked-pair count
 // (both from RunConsole's planSelection preview — the frontend mirror of the
-// backend plan) and a primary "Done" button (Start lives only in the strip).
+// backend plan; plan errors — incl. sites_not_covering — surface verbatim)
+// and a primary "Done" button (Start lives only in the strip).
 //
 // Esc closes the panel and returns focus to the strip trigger that opened it
-// (`triggerId`). The picker is mutually exclusive with the details drawer —
-// RunConsole's single `panel` state guarantees that; this component accepts
-// one panel.
+// (`triggerId`). The picker is mutually exclusive with the details DRAWER —
+// RunConsole's single `panel` state guarantees that (panel exclusivity
+// only); this component accepts one panel.
 import { useEffect, useMemo, useState } from 'react';
 
 const normQ = s => String(s || '').toLowerCase();
@@ -50,6 +73,59 @@ export default function RunPicker({ discovery, selection, preview, triggerId, on
   const allCommands = discovery?.availableCommands || [];
   const detailed = discovery?.availableServersDetailed || [];
   const siteName = id => (sites.find(s => s.id === id) || {}).name || '';
+  const siteKnown = id => sites.some(s => s.id === id);
+
+  // R4-b-2 containment filter — which site groups the Servers section shows:
+  // the selected sites ∪ the sites of the chosen server specs. Qualified
+  // `siteId/name` specs resolve by prefix (known sites only); a bare name
+  // resolves via discovery when possible — exactly one match contributes
+  // that site, multiple matches (ambiguous) contribute ALL matching sites
+  // defensively (the plan still fails selection.ambiguous_server first —
+  // the footer surfaces it), and a spec no discovery entry matches
+  // contributes nothing (plan fails unknown_server). An empty union (no
+  // sites selected, no server specs resolvable to a site) → unfiltered,
+  // all groups — including the "Other" bucket. A chosen server whose site
+  // is not in the union stays checked (removable via the header chips) but
+  // its row is hidden.
+  const visibleServerSites = useMemo(() => {
+    const u = new Set();
+    (selection.sites || []).forEach(id => { if (siteKnown(id)) u.add(id); });
+    (selection.servers || []).forEach(v => {
+      if (typeof v !== 'string' || !v) return;
+      if (v.includes('/')) {
+        const sid = v.slice(0, v.indexOf('/'));
+        if (siteKnown(sid)) u.add(sid);
+        return;
+      }
+      detailed.filter(s => s?.name === v).forEach(s => { if (s?.siteId) u.add(s.siteId); });
+    });
+    return u;
+  }, [selection.sites, selection.servers, sites, detailed]);
+
+  // Per-site count of the SELECTED servers that resolve to that site — the
+  // muted "(k selected)" annotation on Sites rows (same resolution rules as
+  // the group filter above).
+  const selectedPerSite = useMemo(() => {
+    const m = new Map();
+    const credit = sid => m.set(sid, (m.get(sid) || 0) + 1);
+    (selection.servers || []).forEach(v => {
+      if (typeof v !== 'string' || !v) return;
+      if (v.includes('/')) {
+        const sid = v.slice(0, v.indexOf('/'));
+        if (siteKnown(sid)) credit(sid);
+        return;
+      }
+      detailed.filter(s => s?.name === v).forEach(s => { if (s?.siteId) credit(s.siteId); });
+    });
+    return m;
+  }, [selection.servers, sites, detailed]);
+
+  // Frozen R4-b-2 uncovered-selection hint data: shown while the plan
+  // preview fails with code 'sites_not_covering'; N = the uncovered specs
+  // the mirror lists in details.servers (covered pairs ride details.covered).
+  const uncoveredServers = (!preview?.ok && preview?.code === 'sites_not_covering')
+    ? (preview?.details?.servers || []).length
+    : 0;
 
   // Allowed-command sets straight from discovery — mirrors how RunConsole
   // derives them (serverCommands keyed by server name, with the detailed
@@ -77,20 +153,37 @@ export default function RunPicker({ discovery, selection, preview, triggerId, on
   const serverValue = s =>
     s?.name && (nameCounts[s.name] || 0) > 1 ? `${s.siteId}/${s.name}` : s?.name || '';
 
-  // Servers grouped under site headers (discovery site order); servers whose
-  // siteId matches no known site fall under "Other" (defensive). The search
-  // filter applies to name, site and platform.
+  // Servers grouped under site headers. R4-b-2: when the containment filter
+  // is active (visibleServerSites non-empty) only those site groups are
+  // listed — servers of other sites (incl. the "Other" bucket) are hidden,
+  // checked-but-hidden picks included (they stay in the selection and the
+  // header chips). With no active filter the legacy grouping stands: known
+  // sites in discovery order, unknown-site servers under "Other".
+  // The search filter applies to name, site and platform.
   const serverGroups = useMemo(() => {
-    const groups = new Map((discovery?.siteIdentifiers || []).map(s => [s.id, []]));
+    const known = (discovery?.siteIdentifiers || []).map(s => s.id);
+    const groupIds = visibleServerSites.size ? known.filter(id => visibleServerSites.has(id)) : known;
+    const groups = new Map(groupIds.map(id => [id, []]));
     (discovery?.availableServersDetailed || []).forEach(s => {
       if (srvQ && !(normQ(s?.name).includes(normQ(srvQ)) || normQ(s?.site).includes(normQ(srvQ)) || normQ(s?.platform).includes(normQ(srvQ)))) return;
       const key = groups.has(s?.siteId) ? s.siteId : '__other__';
-      if (!groups.has(key)) groups.set(key, []);
+      if (!groups.has(key)) return; // site outside the containment filter → hidden
       groups.get(key).push(s);
     });
     for (const [k, list] of groups) if (!list.length) groups.delete(k);
     return [...groups.entries()];
-  }, [discovery, srvQ]);
+  }, [discovery, srvQ, visibleServerSites]);
+
+  // R4-b-2: the Servers "All" chip-link sets all VISIBLE (filtered) servers
+  // — not the full list (a hidden pick's site is not selected/derivable, so
+  // "all" means everything the section can show).
+  const visibleServerValues = useMemo(() => {
+    const out = [];
+    for (const [, list] of serverGroups) {
+      list.forEach(s => { const v = serverValue(s); if (v && !out.includes(v)) out.push(v); });
+    }
+    return out;
+  }, [serverGroups]);
 
   const anythingSelected = !!(selection.commands.length || selection.sites.length || selection.servers.length);
 
@@ -168,33 +261,41 @@ export default function RunPicker({ discovery, selection, preview, triggerId, on
           })}
         </fieldset>
 
-        {/* Sites — disabled (with aria-live note) while servers are selected. */}
-        <fieldset className="mp-section mb-3" disabled={serversChosen}>
+        {/* Sites — R4-b-2: CO-ENABLED with Servers (containment, not
+            exclusion — no disabled state, no cross-clearing note). While the
+            servers facet is non-empty each row carries a muted
+            "(k selected)" annotation counting the selected servers that
+            resolve to that site. */}
+        <fieldset className="mp-section mb-3">
           {sectionHead('Sites', selection.sites.length, sites.length, 'sites', sites.map(s => s.id))}
-          {serversChosen && (
-            <div className="small text-warning mb-1" aria-live="polite">
-              Servers are selected — clear them to choose sites
-            </div>
-          )}
-          {sites.map(s => (
-            <div key={s.id} className="form-check mp-row">
-              <input className="form-check-input" type="checkbox" id={`mp-site-${s.id}`}
-                checked={selection.sites.includes(s.id)} onChange={() => onToggle('sites', s.id)} />
-              <label className="form-check-label" htmlFor={`mp-site-${s.id}`}>
-                {s.name || s.id} <span className="text-secondary">#{s.id}</span>{' '}
-                <span className="text-secondary">({(s.servers || []).length} servers)</span>
-              </label>
-            </div>
-          ))}
+          {sites.map(s => {
+            const k = selectedPerSite.get(s.id) || 0;
+            return (
+              <div key={s.id} className="form-check mp-row">
+                <input className="form-check-input" type="checkbox" id={`mp-site-${s.id}`}
+                  checked={selection.sites.includes(s.id)} onChange={() => onToggle('sites', s.id)} />
+                <label className="form-check-label" htmlFor={`mp-site-${s.id}`}>
+                  {s.name || s.id} <span className="text-secondary">#{s.id}</span>{' '}
+                  <span className="text-secondary">({(s.servers || []).length} servers)</span>
+                  {k > 0 && <span className="text-secondary"> ({k} selected)</span>}
+                </label>
+              </div>
+            );
+          })}
         </fieldset>
 
-        {/* Servers — grouped under site headers, searchable; disabled (with
-            mirrored note) while sites are selected. */}
-        <fieldset className="mp-section" disabled={sitesChosen}>
-          {sectionHead('Servers', selection.servers.length, detailed.length, 'servers', detailed.map(serverValue))}
-          {sitesChosen && (
+        {/* Servers — R4-b-2: CO-ENABLED with Sites (containment, not
+            exclusion — no disabled state). The group list is filtered to the
+            selected sites ∪ the chosen specs' sites (visibleServerSites);
+            a chosen-but-hidden server stays checked, removable via the
+            header chips. The frozen uncovered hint is shown while the plan
+            fails selection.sites_not_covering (the footer shows the full
+            frozen plan error). */}
+        <fieldset className="mp-section">
+          {sectionHead('Servers', selection.servers.length, detailed.length, 'servers', visibleServerValues)}
+          {uncoveredServers > 0 && (
             <div className="small text-warning mb-1" aria-live="polite">
-              Sites are selected — clear them to choose servers
+              ⚠ {uncoveredServers} selected server(s) are not on a selected site — remove or add their site
             </div>
           )}
           <input type="search" className="form-control form-control-sm mb-1"

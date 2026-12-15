@@ -262,6 +262,10 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
   const chartRows = pinnedCmd ? tableRows : rows;
   // R4 item 9 — summary quartet from the existing manifest/sum values;
   // live runs have no `expected` (null → dropped from the donut).
+  // R5-3 — summaryQuartet now drops the non-pie keys, so `expected` falls
+  // out as an unknown key here: the donut plots received / succeeded /
+  // failed only; the KPI cards below intentionally KEEP Expected (a
+  // KPI/manifest concept — never a pie slice).
   const summary = summaryQuartet({
     expected: isLive ? null : (m?.expected ?? sum.total),
     received: isLive ? sum.total : (m?.received ?? sum.total),
