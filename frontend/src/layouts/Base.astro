@@ -93,7 +93,7 @@ const sidebarInner = (mobile = false) => `
             </ol>
           </nav>
           <div class="ms-auto">
-            <span class="d-none d-sm-inline-flex user-chip" title="ops-admin">
+            <span class="d-none d-sm-inline-flex user-chip" id="user-chip" title="ops-admin">
               <span class="avatar-sm" aria-hidden="true">OA</span>
               <span>ops-admin</span>
             </span>
@@ -160,6 +160,62 @@ const sidebarInner = (mobile = false) => `
         offcanvasEl.addEventListener('hidden.bs.offcanvas', () =>
           mobileBtn.setAttribute('aria-expanded', 'false'));
       }
+    </script>
+
+    <script>
+      // R4-c (item 13): live user chip. GET /api/auth/status (exempt path —
+      // never 401s) decides the chip content:
+      //   200 + authenticated → user.displayName|username + initials avatar
+      //   503 (not configured / misconfigured) or 200 + authenticated:false
+      //   → a 'Sign in' link to /login. Existing classes (.user-chip,
+      //   .avatar-sm, .sb-user) keep the wireframe look. A failed fetch
+      //   (proxy down) leaves the static placeholder untouched.
+      // The sidebar card (rendered twice: fixed + offcanvas) is kept in sync
+      // via class queries. Vanilla on purpose — no island dependency.
+      (function () {
+        var initialsOf = function (n) {
+          var s = String(n || '').trim().split(/\s+/).map(function (w) { return w[0]; }).join('').slice(0, 2).toUpperCase();
+          return s || '?';
+        };
+        var setSidebar = function (name, av) {
+          document.querySelectorAll('.sb-user .sb-user-name').forEach(function (el) { el.textContent = name; });
+          document.querySelectorAll('.sb-user .sb-avatar').forEach(function (el) { el.textContent = av; });
+        };
+        fetch('/api/auth/status?format=json', { credentials: 'same-origin' })
+          .then(function (res) {
+            if (res.status === 200) return res.json().then(function (b) { return { ok: true, b: b }; });
+            return { ok: false };
+          })
+          .then(function (r) {
+            var chip = document.getElementById('user-chip');
+            if (r.ok && r.b && r.b.authenticated && r.b.user) {
+              var name = r.b.user.displayName || r.b.user.username;
+              if (chip) {
+                chip.title = name;
+                chip.innerHTML = '<span class="avatar-sm" aria-hidden="true">' + initialsOf(name) + '</span><span>' + name + '</span>'
+                  + '<button type="button" class="chip-link" id="logout-btn" style="font-size:12px;color:#6c757d" title="Sign out">Sign out</button>';
+                var lb = document.getElementById('logout-btn');
+                if (lb) lb.addEventListener('click', function () {
+                  fetch('/api/auth/logout?format=json', { method: 'POST', credentials: 'same-origin' })
+                    .then(function () {
+                      var next = encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
+                      window.location.replace('/login?next=' + next);
+                    })
+                    .catch(function () { window.location.replace('/login'); });
+                });
+              }
+              setSidebar(name, initialsOf(name));
+            } else {
+              var next = encodeURIComponent(location.pathname + location.search + (location.hash || ''));
+              if (chip) {
+                chip.title = 'Sign in';
+                chip.innerHTML = '<span class="avatar-sm" aria-hidden="true">\u2192</span><a class="chip-link" style="font-size:13px;color:#0d6efd" href="/login?next=' + next + '">Sign in</a>';
+              }
+              setSidebar('Sign in', '\u2192');
+            }
+          })
+          .catch(function () { /* proxy unreachable — keep the static placeholder */ });
+      })();
     </script>
 
     <style is:global>
@@ -293,6 +349,37 @@ const sidebarInner = (mobile = false) => `
       @media (max-width: 767.98px) {
         .bottombar-drawer { max-height: calc(100vh - var(--app-bottombar-h) - 70px); }
       }
+
+      /* R4 round-4: run picker — the run-selection panel (#rc-picker).
+         Fixed, anchored above the bottom bar: geometry rules copied from
+         .bottombar-drawer (bottom offset, ≤45vh internal scrolling,
+         z-index 1030, same sidebar left offsets, near-full-height on small
+         screens). RunConsole's single `panel` state keeps it mutually
+         exclusive with the details drawer. No structural bar changes. */
+      .rc-picker { position: fixed; left: 0; right: 0; bottom: var(--app-bottombar-h); z-index: 1030; max-height: 45vh; overflow: hidden; display: flex; flex-direction: column; background: #ffffff; border-top: 2px solid #dee2e6; box-shadow: 0 -6px 16px rgba(33, 37, 41, 0.12); }
+      @media (min-width: 992px) {
+        .rc-picker { left: 220px; transition: left .2s ease; }
+        .app-shell.sb-collapsed .rc-picker { left: 64px; }
+      }
+      @media (max-width: 767.98px) {
+        .rc-picker { max-height: calc(100vh - var(--app-bottombar-h) - 70px); }
+      }
+      .rc-picker-header { position: sticky; top: 0; z-index: 2; background: #f8f9fa; border-bottom: 1px solid #dee2e6; padding: 8px 12px 6px; }
+      .rc-picker-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 8px 12px 12px; }
+      .rc-picker-footer { position: sticky; bottom: 0; z-index: 2; background: #f8f9fa; border-top: 1px solid #dee2e6; padding: 6px 12px; }
+      .rc-trigger[aria-expanded='true'] { border-color: #0d6efd; color: #0d6efd; }
+      .rc-blocked-note { color: #997404; }
+      .mp-section { border: 0; padding: 0; margin: 0 0 12px; min-width: 0; }
+      .mp-section:last-child { margin-bottom: 0; }
+      .mp-legend { display: flex; align-items: center; gap: 8px; padding: 0; margin: 0 0 4px; width: 100%; }
+      .mp-group { padding: 6px 8px 2px; font-weight: 700; letter-spacing: .4px; }
+      /* checkbox rows: 32px on desktop, 44px touch target <768px */
+      .mp-row { display: flex; align-items: center; gap: 8px; min-height: 32px; margin: 0; padding: 0 8px; }
+      @media (max-width: 767.98px) {
+        .mp-row { min-height: 44px; }
+      }
+      /* small ✕ close button (header) */
+      .btn-close-sm { width: 1.1em; height: 1.1em; padding: .4em .4em; background-size: 1.1em; }
 
       /* Console / activity log (STYLE.md §4) */
       .console-card { background: #212529 !important; border-color: #343a40 !important; color: #dee2e6; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }

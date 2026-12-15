@@ -1,0 +1,16 @@
+{
+  "_comment": "EXAMPLE ONLY — the server never loads this file. The real user store is `users.json` in the repo root (gitignored — it holds password hashes). NEVER write plaintext passwords here: provision users with `npm run add-user <username>` (interactive hidden prompt), or hash manually with `node scripts/add-user.js <username> --print-hash` and paste the emitted block. Required shape: { users: [ { username, displayName, role: 'user'|'admin', password: { algo: 'scrypt', params: { N, r, p }, salt: <32 hex chars>, hash: <128 hex chars = 64-byte scrypt key> } } ] }. Also set AUTH_SECRET (>= 32 chars) in .env or the server refuses to start.",
+  "users": [
+    {
+      "username": "exampleadmin",
+      "displayName": "Example Admin",
+      "role": "admin",
+      "password": {
+        "algo": "scrypt",
+        "params": { "N": 16384, "r": 8, "p": 1 },
+        "salt": "00000000000000000000000000000000",
+        "hash": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      }
+    }
+  ]
+}

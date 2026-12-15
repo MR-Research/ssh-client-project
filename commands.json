@@ -2,7 +2,6 @@
   "commands": ["get_server_stats", "multi_cmd_demo", "get_pw_expiry_dates"],
   "command_settings": {
     "get_pw_expiry_dates": {
-      "chart_type": "calendar",
       "fields": {
         "PasswordExpires": { "type": "datetime", "chart_type": "calendar" },
         "PasswordLastSet": { "type": "datetime", "chart_type": "calendar" },
@@ -10,22 +9,21 @@
         "Expired": { "type": "binary", "chart_type": "pie" },
         "Enabled": { "type": "binary", "chart_type": "pie" },
         "PasswordNeverExpires": { "type": "binary", "chart_type": "pie" },
-        "UserName": "categorical",
-        "DisplayName": "categorical"
+        "UserName": { "type": "categorical", "chart_type": "barplot" },
+        "DisplayName": { "type": "categorical", "chart_type": "barplot" }
       }
     },
     "get_server_stats": {
       "fields": {
         "CPU Usage (%)": { "type": "percentage", "chart_type": "barplot" },
-        "RAM Total (GB)": { "type": "number", "chart_type": "barplot" },
-        "RAM Used (GB)": { "type": "number", "chart_type": "barplot" },
+        "RAM Total (GB)": { "type": "number", "chart_type": "barplot", "hidden": true },
+        "RAM Used (GB)": { "type": "number", "chart_type": "barplot", "grouping_var": "site", "grouping_agg": "sum" },
         "RAM Free (GB)": { "type": "number", "chart_type": "barplot" },
         "RAM Usage (%)": { "type": "percentage", "chart_type": "barplot" },
         "System Uptime": { "type": "duration", "chart_type": "barplot" }
       }
     },
     "multi_cmd_demo": {
-      "chart_type": "pie",
       "fields": {
         "Disk Used (GB)": { "type": "number", "chart_type": "barplot" },
         "Disk Free (GB)": { "type": "number", "chart_type": "barplot" },

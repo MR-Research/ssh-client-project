@@ -72,6 +72,9 @@ const serversConfigPath = process.env.SERVERS_FILE
 let allServers = [];
 let totalSites = 0;
 let siteIndexMap = {};
+// R4-b: known sites in config order — {id, name, index} (index powers the
+// legacy numeric site-index alias accepted by /run sites=).
+let siteList = [];
 
 // Load command configuration from JSON file
 const commandsConfigPath = path.join(__dirname, 'commands.json');
@@ -171,6 +174,7 @@ let configObj = serversConfig;
 
 if (configObj && configObj.sites && Array.isArray(configObj.sites)) {
   totalSites = configObj.sites.length;
+  siteList = configObj.sites.map((site, siteIdx) => ({ id: site.site.id, name: site.site.name || '', index: siteIdx }));
   configObj.sites.forEach((site, siteIdx) => {
     if (site.servers && Array.isArray(site.servers)) {
       site.servers.forEach(server => {
@@ -201,6 +205,12 @@ if (configObj && configObj.sites && Array.isArray(configObj.sites)) {
 const scriptLib = require('./lib/scripts');
 const results = require('./lib/results');
 const schemaLib = require('./lib/schema');
+const selectionLib = require('./lib/selection');
+const decodeLib = require('./lib/decode');
+// R4-c: auth + share (env-sensitive modules — loaded after the dotenv call
+// above so USERS_FILE / AUTH_SECRET / AUTH_* apply)
+const authLib = require('./lib/auth');
+const shareLib = require('./lib/share');
 command_list = scriptLib.buildCommandList(commandsConfig);
 
 /**
@@ -232,9 +242,15 @@ function resolveMockResult(server, command) {
  * Mutates the response object.
  */
 function finalizeOutput(response, output, stderr, exitCode) {
+  // Item 1 (Round 4): strip a BOM character before JSON.parse — a BOM-prefixed
+  // payload would otherwise fail to parse. (decodeSshBytes already strips the
+  // BOM byte sequence on the real-SSH path; this keeps the mock path, which
+  // feeds plain strings, equally safe.)
+  const outText = decodeLib.stripBom(typeof output === 'string' ? output : '');
+  const errText = decodeLib.stripBom(typeof stderr === 'string' ? stderr : '').trim();
   let parsed = null;
-  if (output.trim()) {
-    try { parsed = JSON.parse(output); } catch (e) { parsed = null; }
+  if (outText.trim()) {
+    try { parsed = JSON.parse(outText); } catch (e) { parsed = null; }
   }
   if (parsed !== null) {
     response.json_response = parsed;
@@ -242,9 +258,9 @@ function finalizeOutput(response, output, stderr, exitCode) {
   } else {
     response._ssh_status = false;
     response.json_response = null;
-    if (stderr.trim()) {
-      response._ssh_error = stderr.trim();
-    } else if (output.trim()) {
+    if (errText) {
+      response._ssh_error = errText;
+    } else if (outText.trim()) {
       response._ssh_error = 'Output is not valid JSON';
     } else {
       response._ssh_error = 'No output received';
@@ -461,19 +477,29 @@ function connectAndExecute(server, command, writeNDJSON, commandName, commandLis
               return;
             }
 
-            let output = '';
-            let stderr = '';
+            // Item 1 (Round 4): accumulate the raw bytes of BOTH streams, then
+            // decode exactly once on close. The old per-chunk string-concat
+            // capture (toString per chunk) mangled multibyte UTF-8 sequences
+            // split across chunk boundaries. Note: in ssh2, stderr is a
+            // ClientStderr STREAM (subscribe on stream.stderr — the stream has
+            // no 'stderr' event), never a dead listener.
+            const stdoutChunks = [];
+            const stderrChunks = [];
 
             stream.on('data', (data) => {
-              output += data.toString();
+              stdoutChunks.push(Buffer.isBuffer(data) ? data : Buffer.from(data));
             });
 
-            stream.on('stderr', (data) => {
-              stderr += data.toString();
+            stream.stderr.on('data', (data) => {
+              stderrChunks.push(Buffer.isBuffer(data) ? data : Buffer.from(data));
             });
 
-            // Feature 5: deterministic error capture in stream close handler
+            // Feature 5: deterministic error capture in stream close handler.
+            // Same _ssh_error behavior as before: stderr text feeds _ssh_error
+            // when stdout is not valid JSON.
             stream.on('close', (code, signal) => {
+              const output = decodeLib.decodeSshBytes(Buffer.concat(stdoutChunks));
+              const stderr = decodeLib.decodeSshBytes(Buffer.concat(stderrChunks));
               finalizeOutput(response, output, stderr, code);
               settle();
             });
@@ -516,6 +542,23 @@ function connectAndExecute(server, command, writeNDJSON, commandName, commandLis
 // Express app
 const app = express();
 
+// R4-c: scoped JSON body parsing for /auth/* only (the POST /run route
+// already carries its own scoped express.json — no global body parser).
+app.use('/auth', express.json());
+
+// R4-c: auth guard — protects EVERY route except /public/* (token-based
+// access, cookieless by design), /auth/login and /auth/status. /auth/logout
+// is tolerant: even an expired/invalid cookie reaches the handler so a
+// session can always be cleared (req.user is null there).
+// States: open-legacy passthrough when auth is not engaged (no users file,
+// no AUTH_SECRET); 503 auth_not_configured when engaged-but-missing;
+// 503 auth_misconfigured when the store/secret is broken; otherwise a valid
+// cookie sets req.user, anything else 401s.
+app.use(authLib.requireAuth({
+  exemptPaths: ['/auth/login', '/auth/status'],
+  tolerantPaths: ['/auth/logout']
+}));
+
 // Root endpoint
 app.get('/', (req, res) => {
   const sites = [];
@@ -546,8 +589,10 @@ app.get('/', (req, res) => {
   });
   // C1: real per-server platform + site + authorized commands (flat availableServers
   // above stays unchanged for back-compat; frontend falls back to it when absent).
+  // R4-b: additive siteId per server (the run-selection picker groups by it).
   const availableServersDetailed = allServers.map(s => ({
     name: s.name || '',
+    siteId: s.siteId,
     site: s.siteName || '',
     platform: s.platform || '',
     allowedCommands: serverCommands[s.name] || []
@@ -581,7 +626,7 @@ app.get('/sites', (req, res) => {
 
   if (pending === 0) { res.end(); return; }
 
-  res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
+  res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
   const summarize = req.query.summarize === 'true';
   const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, pending) : createNDJSONWriter(res), pending);
 
@@ -632,7 +677,7 @@ app.get('/sites/site/:id', (req, res) => {
 
       if (cmds.length === 0) { res.end(); return; }
 
-      res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
+      res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
       const summarize = req.query.summarize === 'true';
       const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, cmds.length) : createNDJSONWriter(res), cmds.length);
       let completed = 0;
@@ -678,7 +723,7 @@ app.get('/sites/site/:id', (req, res) => {
 
     if (cmds.length === 0) { res.end(); return; }
 
-    res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
+    res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
     const summarize = req.query.summarize === 'true';
     const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, cmds.length) : createNDJSONWriter(res), cmds.length);
     let completed = 0;
@@ -746,7 +791,7 @@ app.get('/sites/site/:id/servers', (req, res) => {
 
       if (pending === 0) { res.end(); return; }
 
-      res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
+      res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
       const summarize = req.query.summarize === 'true';
       const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, pending) : createNDJSONWriter(res), pending);
 
@@ -800,7 +845,7 @@ app.get('/sites/site/:id/servers', (req, res) => {
 
     if (pending === 0) { res.end(); return; }
 
-    res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
+    res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
     const summarize = req.query.summarize === 'true';
     const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, pending) : createNDJSONWriter(res), pending);
 
@@ -857,7 +902,7 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
 
         if (cmds.length === 0) { res.end(); return; }
 
-        res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
+        res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
         const summarize = req.query.summarize === 'true';
         const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, cmds.length) : createNDJSONWriter(res), cmds.length);
         let completed = 0;
@@ -905,7 +950,7 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
 
     if (cmds.length === 0) { res.end(); return; }
 
-    res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json' });
+    res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
     const summarize = req.query.summarize === 'true';
     const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, cmds.length) : createNDJSONWriter(res), cmds.length);
     let completed = 0;
@@ -940,6 +985,166 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
   res.status(404).json({ success: false, message: 'Server not found in specified site' });
 });
 
+// ── Run selection (Round 4, contract R4-b) ────────────────────────────────
+// GET /run (primary) + POST /run (JSON body alias, express.json limited to
+// 32kb — scoped to this route only). Both share runHandler.
+//
+// Params: commands= (CSV), sites= (site ids; numeric index tolerated as a
+// legacy alias), servers= (name, or 'siteId/name' when ambiguous), summarize=
+// (bool), deprecated commandName= alias. Empty facet = all.
+//
+// Failures: 400 {success:false, reason:'selection.<code>', message, details?}
+//   codes: too_large | mutually_exclusive | invalid_server_spec |
+//          command_conflict | unknown_site | unknown_server | unknown_command |
+//          ambiguous_server | site_has_no_servers | no_commands_configured
+//   (contrast: the legacy /sites* routes 500 on a bad commandName)
+//
+// Success: 200 chunked NDJSON — one envelope per planned (server, command)
+// pair in server-major order; a pair whose command is not allowed on the
+// server emits a skip envelope (_skipped:true, _skip_reason:'not_allowed')
+// with NO SSH attempt. expected = pairs.length, so the received===expected
+// run-recording invariant holds (skips count in `failed` for KPI compat and
+// additionally in the manifest's `skipped`/`skippedPairs`).
+
+function failSelection(res, code, message, details) {
+  const body = { success: false, reason: `selection.${code}`, message };
+  if (details !== undefined) body.details = details;
+  return res.status(400).json(body);
+}
+
+function runHandler(req, res) {
+  if (!requireJsonFormat(req, res)) return;
+
+  // GET is the primary surface; POST takes the same params from a JSON body
+  // (body wins per-facet when present) as a URL-length escape hatch.
+  const useBody = req.method === 'POST' && req.body && typeof req.body === 'object';
+  const param = (k) => (useBody && req.body[k] !== undefined ? req.body[k] : req.query[k]);
+
+  // URL-length guard (frozen: maxParamBytes) — GET query strings only.
+  const urlBytes = Buffer.byteLength(req.originalUrl || req.url || '', 'utf8');
+  if (urlBytes > selectionLib.SELECTION_LIMITS.maxParamBytes) {
+    return failSelection(res, 'too_large',
+      `Request URL is ${urlBytes} bytes, over the ${selectionLib.SELECTION_LIMITS.maxParamBytes}-byte limit — use POST /run`);
+  }
+
+  // Facet parse (CSV string or array; trim, drop empties, dedupe).
+  const sel = { commands: [], sites: [], servers: [] };
+  for (const facet of ['commands', 'sites', 'servers']) {
+    const parsed = selectionLib.parseList(param(facet));
+    if (!parsed.ok) {
+      // Malformed facet value (e.g. a JSON array with non-scalar entries).
+      // Mapped into the frozen invalid_server_spec family with the facet named.
+      return failSelection(res, 'invalid_server_spec',
+        `Malformed '${facet}' selection value (expected CSV string or string array)`,
+        { facet });
+    }
+    sel[facet] = parsed.value;
+  }
+
+  // Deprecated single-command alias (legacy /sites* commandName).
+  const rawCommandName = param('commandName');
+  if (rawCommandName !== undefined) {
+    if (typeof rawCommandName !== 'string' || rawCommandName === '') {
+      return failSelection(res, 'command_conflict', "commandName alias must be a single command name or 'all'");
+    }
+    sel.commandName = rawCommandName;
+  }
+
+  const summarizeRaw = param('summarize');
+  const summarize = summarizeRaw === 'true' || summarizeRaw === true;
+
+  const syntax = selectionLib.validateSelectionSyntax(sel);
+  if (!syntax.ok) {
+    return failSelection(res, syntax.code, syntax.message, syntax.details);
+  }
+
+  // Legacy alias: numeric sites= values are site INDEXes (0-based) when no
+  // site carries that literal id (an id matching literally always wins).
+  const siteById = new Map(siteList.map(s => [String(s.id), s]));
+  const aliasSites = sel.sites.map(id => {
+    if (siteById.has(id)) return id;
+    const idx = /^\d+$/.test(id) ? parseInt(id, 10) : NaN;
+    if (Number.isInteger(idx) && idx >= 0 && idx < siteList.length) {
+      return String(siteList[idx].id);
+    }
+    return id;
+  });
+
+  const plan = selectionLib.planSelection(
+    { ...sel, sites: aliasSites },
+    {
+      knownSites: siteList.map(s => ({ id: s.id, name: s.name })),
+      knownCommands: scriptLib.listCommandNames(command_list),
+      servers: allServers,
+      isAllowed: (sc, cmd) => scriptLib.validateCommandAccess(cmd, sc._hierarchy, commandsConfig).allowed
+    }
+  );
+  if (!plan.ok) {
+    return failSelection(res, plan.code, plan.message, plan.details);
+  }
+
+  res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
+  const tracker = results.trackRun(req, res,
+    summarize ? createSummarizeWriter(res, summarizeWindowMs, plan.expected) : createNDJSONWriter(res),
+    plan.expected,
+    {
+      selection: { sites: sel.sites, servers: sel.servers, commands: plan.commands, commandsAreExplicit: plan.commandsAreExplicit },
+      commandNames: plan.commands,
+      commandName: plan.commands.length === 1 ? plan.commands[0] : 'all'
+    }
+  );
+
+  if (plan.expected === 0) { res.end(); return; }
+
+  let pending = plan.expected;
+  const entryByName = new Map(command_list.map(e => [e.name, e]));
+
+  // Stream pairs in plan order (server-major). Allowed pairs run one envelope
+  // per pair (commandName = the pair's command, commandList = [that command]);
+  // skipped pairs emit a skip envelope and bump the tracker's skipped counter.
+  for (const pair of plan.pairs) {
+    if (pair.allowed) {
+      connectAndExecute(pair.server, entryByName.get(pair.command), tracker, pair.command, [pair.command]).then(() => {
+        pending--;
+        if (pending <= 0) res.end();
+      });
+    } else {
+      tracker(selectionLib.envelopeForSkip(pair.server, pair.command, { command_list: [pair.command], commandName: pair.command }));
+      // Attribute from THIS pair's server (duplicate server names across
+      // sites would misattribute a name-based find()).
+      tracker.addSkipped({ server: pair.server.name, siteId: pair.server.siteId, command: pair.command, reason: 'not_allowed' });
+      pending--;
+      if (pending <= 0) res.end();
+    }
+  }
+}
+
+// GET /run + POST /run alias (an oversized POST body trips the express.json
+// 32kb limit and is rejected by Express before runHandler runs).
+app.get('/run', runHandler);
+app.post(
+  '/run',
+  express.json({
+    limit: '32kb',
+    // Frozen R4-b shape: malformed/oversized bodies get the same JSON error
+    // contract as every other selection failure (not Express HTML).
+    type: () => true
+  }),
+  (err, req, res, next) => {
+    if (err && (err.type === 'entity.parse.failed' || err.type === 'entity.too.large' || err instanceof SyntaxError)) {
+      return res.status(err.type === 'entity.too.large' ? 413 : 400).json({
+        success: false,
+        reason: err.type === 'entity.too.large' ? 'selection.too_large' : 'selection.invalid_body',
+        message: err.type === 'entity.too.large'
+          ? 'request body exceeds the 32kb limit — use GET /run or narrow the selection'
+          : 'request body is not valid JSON'
+      });
+    }
+    next(err);
+  },
+  runHandler
+);
+
 // ── Past runs (read-only) ──────────────────────────────────────────────
 // Exempt from requireJsonFormat (consistent with the root endpoint): these are
 // pure reads of the shared results/ store, not execution endpoints.
@@ -957,6 +1162,118 @@ app.get('/results/:id', (req, res) => {
   res.json({ success: true, manifest: run.manifest, results: run.results });
 });
 
+// ── R4-c: auth routes ────────────────────────────────────────────────────
+
+function authNotConfiguredBody() {
+  return {
+    success: false,
+    code: 'auth_not_configured',
+    message: `${path.basename(authLib.USERS_FILE)} not found — run: npm run add-user <username>`
+  };
+}
+
+// POST /auth/login {username, password}
+//   200 {success, user:{username, displayName, role}} + Set-Cookie
+//   401 invalid_credentials — IDENTICAL body for unknown user AND wrong
+//       password (anti-enumeration; dummy scrypt round on unknown users)
+//   503 auth_not_configured / auth_misconfigured
+app.post('/auth/login', (req, res) => {
+  const st = authLib.authState();
+  if (st.state === 'not_configured' || st.state === 'disabled') {
+    return res.status(503).json(authNotConfiguredBody());
+  }
+  if (st.state === 'misconfigured') {
+    return res.status(503).json({ success: false, code: 'auth_misconfigured', message: `Authentication is misconfigured — ${st.error}` });
+  }
+  const body = (req.body && typeof req.body === 'object') ? req.body : {};
+  const { username, password } = body;
+  if (typeof username !== 'string' || typeof password !== 'string' ||
+      !authLib.verifyCredentials(username, password)) {
+    return res.status(401).json({ success: false, code: 'invalid_credentials', message: 'Invalid username or password' });
+  }
+  const user = st.users.find(u => u.username === username);
+  const token = authLib.issueToken({ u: user.username, r: user.role });
+  res.setHeader('Set-Cookie', authLib.cookieValue(token, authLib.TTL_HOURS * 3600));
+  res.status(200).json({
+    success: true,
+    user: { username: user.username, displayName: user.displayName !== undefined ? user.displayName : null, role: user.role || 'user' }
+  });
+});
+
+// POST /auth/logout — tolerant: clears the cookie and returns 200 even when
+// the presented cookie is expired/invalid (logout must always work).
+app.post('/auth/logout', (req, res) => {
+  res.setHeader('Set-Cookie', authLib.clearCookie());
+  res.status(200).json({ success: true });
+});
+
+// GET /auth/status?format=json — always 200 when auth is configured
+// {success, authenticated, user|null}; 503 when not configured/misconfigured.
+app.get('/auth/status', (req, res) => {
+  if (!requireJsonFormat(req, res)) return;
+  const st = authLib.authState();
+  if (st.state === 'misconfigured') {
+    return res.status(503).json({ success: false, code: 'auth_misconfigured', message: `Authentication is misconfigured — ${st.error}` });
+  }
+  if (st.state !== 'ok') return res.status(503).json(authNotConfiguredBody());
+  if (req.user) return res.json({ success: true, authenticated: true, user: req.user });
+  res.json({ success: true, authenticated: false, user: null });
+});
+
+// ── R4-c: run sharing (auth-gated) ───────────────────────────────────────
+// POST   /results/:id/share?format=json → mint (idempotent) or re-mint after
+//        revocation: 200 {success, token, sharePath:'/runs#/<token>'} | 404
+// DELETE /results/:id/share?format=json → revoke: 200 {success:true} | 404
+// GET    /results/:id/share?format=json → 200 {success, token|null, revoked}
+app.post('/results/:id/share', (req, res) => {
+  if (!requireJsonFormat(req, res)) return;
+  const run = results.loadRun(req.params.id);
+  if (!run) return res.status(404).json({ success: false, message: 'Run not found' });
+  let token;
+  try { token = shareLib.create(req.params.id); } catch (e) {
+    return res.status(400).json({ success: false, message: e.message });
+  }
+  res.json({ success: true, token, sharePath: `/runs#${token}` });
+});
+
+app.delete('/results/:id/share', (req, res) => {
+  if (!requireJsonFormat(req, res)) return;
+  const run = results.loadRun(req.params.id);
+  if (!run) return res.status(404).json({ success: false, message: 'Run not found' });
+  shareLib.revokeForRun(req.params.id);
+  res.json({ success: true });
+});
+
+app.get('/results/:id/share', (req, res) => {
+  if (!requireJsonFormat(req, res)) return;
+  const run = results.loadRun(req.params.id);
+  if (!run) return res.status(404).json({ success: false, message: 'Run not found' });
+  const found = shareLib.lookup(req.params.id);
+  res.json({ success: true, token: found.token, revoked: found.revoked });
+});
+
+// ── R4-c: public share view (NO auth — the token IS the access) ──────────
+// GET /public/results/:token → 200 {success, manifest, results, commandCharts}
+//   commandCharts is resolved server-side at request time via
+//   buildSchemas(commandsConfig, <commands present in the run>) so the public
+//   view renders tables + charts identically to the authenticated view;
+//   a run with no recorded envelopes falls back to all configured commands.
+//   404 {success:false, message:'Run not found or share link revoked'}
+// The token rides in the URL hash on the frontend (/runs#/<token>), so it
+// never appears in the request path or access logs.
+app.get('/public/results/:token', (req, res) => {
+  const runId = shareLib.get(req.params.token);
+  if (!runId) return res.status(404).json({ success: false, message: 'Run not found or share link revoked' });
+  const run = results.loadRun(runId);
+  if (!run) return res.status(404).json({ success: false, message: 'Run not found or share link revoked' });
+  const commandsPresent = [...new Set(run.results.map(r => r && r.commandName).filter(c => typeof c === 'string' && c !== ''))];
+  const commandCharts = schemaLib.buildSchemas(
+    commandsConfig,
+    commandsPresent.length > 0 ? commandsPresent : scriptLib.listCommandNames(command_list)
+  );
+  res.json({ success: true, manifest: run.manifest, results: run.results, commandCharts });
+});
+
 // Start server only when run directly (testable: require('./server') gets app without starting)
 const PORT = process.env.PORT || 3000;
 
@@ -965,6 +1282,10 @@ const PORT = process.env.PORT || 3000;
  */
 function startServer() {
   results.pruneRuns();
+  // R4-c fail-fast: a users file present with a missing/short AUTH_SECRET —
+  // or a store that fails validation (plaintext password / malformed entry)
+  // — refuses to boot with a clear message instead of serving traffic.
+  authLib.checkBootConfig();
   app.listen(PORT, () => {
     console.log(`Express.js API server running on port ${PORT}`);
     if (mockMode) {
@@ -992,4 +1313,4 @@ function parseNDJSONWire(raw) {
 
 if (require.main === module) startServer();
 
-module.exports = { app, startServer, loadScripts: () => {}, getCommandList, connectAndExecute, createNDJSONWriter, createSummarizeWriter, requireJsonFormat, commandsConfig, summarizeWindowMs, getState: () => ({ allServers, totalSites, command_list, convertToJson, queueLength, serverQueueLength, mockMode, summarizeWindowMs, activeConnections: activeClients.size }), MOCK_ERROR_RE, parseNDJSONWire, getMockErrors: () => mockErrors, getMockSuccessKeys: () => Object.keys(mockSuccessRaw), results };
+module.exports = { app, startServer, loadScripts: () => {}, getCommandList, connectAndExecute, createNDJSONWriter, createSummarizeWriter, requireJsonFormat, commandsConfig, summarizeWindowMs, getState: () => ({ allServers, totalSites, siteList, command_list, convertToJson, queueLength, serverQueueLength, mockMode, summarizeWindowMs, activeConnections: activeClients.size }), MOCK_ERROR_RE, parseNDJSONWire, getMockErrors: () => mockErrors, getMockSuccessKeys: () => Object.keys(mockSuccessRaw), results, auth: authLib, share: shareLib, runHandler, decodeSshBytes: decodeLib.decodeSshBytes, stripBom: decodeLib.stripBom, finalizeOutput };

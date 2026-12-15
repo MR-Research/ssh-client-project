@@ -377,3 +377,97 @@ describe('API-level (test fixture topology)', () => {
     20000
   );
 });
+
+// ── /run selection (R4-b) over the mock fixture ─────────────────────────────
+describe('/run selection endpoint (R4-b, mock mode)', () => {
+  let mod;
+  let runServer;
+  let runPort;
+  let savedResultsDir;
+
+  beforeAll(async () => {
+    savedResultsDir = process.env.RESULTS_DIR;
+    process.env.RESULTS_DIR = path.join(PROJECT_ROOT, 'results-mockrun-tmp');
+    if (fs.existsSync(process.env.RESULTS_DIR)) {
+      fs.rmSync(process.env.RESULTS_DIR, { recursive: true, force: true });
+    }
+    jest.resetModules();
+    mod = require('../server.js');
+    runServer = http.createServer(mod.app);
+    await new Promise(resolve => runServer.listen(0, '127.0.0.1', resolve));
+    runPort = runServer.address().port;
+  });
+
+  afterAll(async () => {
+    await new Promise(resolve => runServer.close(resolve));
+    if (fs.existsSync(process.env.RESULTS_DIR)) {
+      fs.rmSync(process.env.RESULTS_DIR, { recursive: true, force: true });
+    }
+    if (savedResultsDir === undefined) delete process.env.RESULTS_DIR;
+    else process.env.RESULTS_DIR = savedResultsDir;
+  });
+
+  async function getRun(p) {
+    const res = await fetch(`http://127.0.0.1:${runPort}${p}`);
+    return { status: res.status, body: await res.text() };
+  }
+
+  test('multi-command run: one envelope per (server, command) pair — get_server_stats executes, multi_cmd_demo skips', async () => {
+    const { status, body } = await getRun('/run?format=json&commands=get_server_stats,multi_cmd_demo');
+    expect(status).toBe(200);
+    const lines = mod.parseNDJSONWire(body);
+    // 5 servers × 2 commands = 10 envelopes, server-major order
+    expect(lines).toHaveLength(10);
+
+    const gss = lines.filter(l => l.commandName === 'get_server_stats');
+    const multi = lines.filter(l => l.commandName === 'multi_cmd_demo');
+    expect(gss).toHaveLength(5);
+    expect(multi).toHaveLength(5);
+
+    // The fixture hierarchy allows only get_server_stats: every multi_cmd_demo
+    // pair is a skip envelope (no SSH / no mock execution attempted for them).
+    for (const l of multi) {
+      expect(l._skipped).toBe(true);
+      expect(l._skip_reason).toBe('not_allowed');
+      expect(l._ssh_status).toBe(false);
+      expect(l._ssh_error).toBe('Command not authorized on this server');
+      expect(l.json_response).toBeNull();
+      // additive markers only — the base envelope keeps its 6 pinned keys
+      expect(Object.keys(l).sort()).toEqual([
+        '_skip_reason', '_skipped', '_ssh_error', '_ssh_status',
+        'commandName', 'command_list', 'json_response', 'server'
+      ]);
+    }
+    // Executed pairs carry NO skip markers
+    for (const l of gss) {
+      expect(l._skipped).toBeUndefined();
+      expect(l._skip_reason).toBeUndefined();
+    }
+    // 2 success mocks + 3 error mocks, per the fixture
+    expect(gss.filter(l => l._ssh_status === true)).toHaveLength(2);
+    expect(gss.filter(l => l._ssh_status === false)).toHaveLength(3);
+
+    // Each server contributes exactly one gss envelope and one multi skip;
+    // wire order follows the connection queue, so compare as a set.
+    const triples = lines.map(l => `${l.server.name}|${l.commandName}|${l._skipped === true}`).sort();
+    expect(triples).toEqual([
+      'LIN-MOCK-01|get_server_stats|false', 'LIN-MOCK-01|multi_cmd_demo|true',
+      'LIN-MOCK-02|get_server_stats|false', 'LIN-MOCK-02|multi_cmd_demo|true',
+      'LIN-MOCK-03|get_server_stats|false', 'LIN-MOCK-03|multi_cmd_demo|true',
+      'WIN-MOCK-01|get_server_stats|false', 'WIN-MOCK-01|multi_cmd_demo|true',
+      'WIN-MOCK-02|get_server_stats|false', 'WIN-MOCK-02|multi_cmd_demo|true'
+    ].sort());
+  }, 20000);
+
+  test('skipped pairs never open a connection: no leaked active clients after the run', () => {
+    expect(mod.getState().activeConnections).toBe(0);
+  });
+
+  test('sites= selects every server of that site', async () => {
+    const { status, body } = await getRun('/run?format=json&sites=MOCK-SITE-2&commands=get_server_stats');
+    expect(status).toBe(200);
+    const lines = mod.parseNDJSONWire(body);
+    expect(lines.map(l => l.server.name)).toEqual(['WIN-MOCK-02', 'LIN-MOCK-02', 'LIN-MOCK-03']);
+    expect(lines.every(l => l._skipped !== true)).toBe(true);
+  }, 20000);
+});

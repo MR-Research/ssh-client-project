@@ -4,18 +4,24 @@
  * matrix, incl. chartTypeFor + fieldsDetailed parity since Round-3).
  *
  * Consumes the rendering contract from GET / → commandCharts:
- *   { [command]: { chart_type, fields, enums, fieldsDetailed } }
+ *   { [command]: { fields, enums, fieldsDetailed } }
+ *   (R4-a: the top-level chart_type key is REMOVED from the wire)
  *
  * Supported types: string, number, boolean, percentage, duration, datetime,
  * date, time, categorical (optional enum whitelist), binary.
  * Field entries may be "<type>" | { "type": "<type>", "enum": [values] } |
- * { "type", "enum", "chart_type" } | { "chart_type" } alone.
+ * { "type", "enum", "chart_type" } | { "chart_type" } alone, plus the R4-a
+ * view/grouping keys: hidden (true), grouping_var (sibling field or reserved
+ * row token site|server|platform|os), grouping_agg ('sum' | 'mean').
  *
- * C2 (Round-3 item 6): per-field chart resolution —
- *   field.chart_type ?? command-level chart_type ?? 'barplot'
- * chartTypeFor(cc, cmd, field) implements it; the 2-arg call keeps the
- * legacy command-level behavior. fieldsDetailedFor() reads the served
- * fieldsDetailed (computing it locally for pre-C2 backends).
+ * R4-a: per-field chart resolution — no command-level fallback remains:
+ *   field.chart_type ?? 'barplot'
+ * chartTypeFor(cc, cmd, field) reads the served fieldsDetailed first, else
+ * resolves from the raw fields map; the 2-arg legacy call returns 'barplot'.
+ * fieldsDetailedFor() reads the served fieldsDetailed (computing it locally
+ * from fields + enums for pre-R4-a backends without it).
+ * Grouping targets are cross-validated at resolution time
+ * (resolveFieldSpecs/fieldsDetailedFor) — the UI never re-validates.
  *
  * C3 (Round-3 item 7): duration values are elapsed SECONDS — on BOTH the
  * backend (lib/schema.js) and this mirror. coerceValue() 'duration' returns
@@ -41,22 +47,63 @@ export const SUPPORTED_TYPES = [
 function normalizeFieldChartType(value) {
   if (value === undefined || value === null || value === '') return undefined;
   if (SUPPORTED_CHART_TYPES.includes(value)) return value;
-  console.warn(`schema: unknown field chart_type '${value}' — falling back to command-level / 'barplot' default`);
+  console.warn(`schema: unknown field chart_type '${value}' — falling back to 'barplot'`);
+  return undefined;
+}
+
+// Reserved grouping_var row tokens (1:1 with backend, R4-a item 3):
+// site→row.site, server→row.serverId||row.host, platform|os→row.platform
+// (resolution is a renderer concern; the schema only validates target grammar).
+const GROUPING_RESERVED_VARS = ['site', 'server', 'platform', 'os'];
+
+/**
+ * R4-a (1:1 with backend): normalize a field's grouping_var declaration.
+ *   undefined/null (undeclared) → undefined, silently
+ *   non-string or empty/whitespace → warn + undefined
+ *   valid string → trimmed
+ */
+function normalizeFieldGroupingVar(value) {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string' || value.trim() === '') {
+    console.warn(`schema: field grouping_var must be a non-empty string (got ${typeof value === 'string' ? "''" : typeof value}) — ignored`);
+    return undefined;
+  }
+  return value.trim();
+}
+
+/**
+ * R4-a (1:1 with backend): normalize a field's grouping_agg declaration.
+ *   undefined/null (undeclared) → undefined ('sum' is the effective default)
+ *   'sum' | 'mean' → returned as declared
+ *   anything else → warn + undefined
+ */
+function normalizeFieldGroupingAgg(value) {
+  if (value === undefined || value === null) return undefined;
+  if (value === 'sum' || value === 'mean') return value;
+  console.warn(`schema: field grouping_agg '${value}' is invalid (allowed: 'sum' | 'mean') — ignored`);
   return undefined;
 }
 
 /**
- * Normalize a fields-map entry to { type, enum?, chart_type? } (1:1 with
- * backend; accepts string form, { type, enum }, { type, enum, chart_type }
- * and { chart_type } alone → type '' = unpinned passthrough).
+ * Normalize a fields-map entry to
+ * { type, enum?, chart_type?, hidden?, grouping_var?, grouping_agg? } (1:1
+ * with backend; accepts string form, { type, enum }, { type, enum,
+ * chart_type } and { chart_type } alone → type '' = unpinned passthrough).
  */
 export function fieldSpec(entry) {
   if (entry && typeof entry === 'object') {
     const type = typeof entry.type === 'string' ? entry.type : '';
     const enumVals = Array.isArray(entry.enum) ? entry.enum : undefined;
-    return { type, enum: enumVals, chart_type: normalizeFieldChartType(entry.chart_type) };
+    return {
+      type,
+      enum: enumVals,
+      chart_type: normalizeFieldChartType(entry.chart_type),
+      hidden: entry.hidden === true ? true : undefined,
+      grouping_var: normalizeFieldGroupingVar(entry.grouping_var),
+      grouping_agg: normalizeFieldGroupingAgg(entry.grouping_agg)
+    };
   }
-  return { type: typeof entry === 'string' ? entry : '', enum: undefined, chart_type: undefined };
+  return { type: typeof entry === 'string' ? entry : '', enum: undefined, chart_type: undefined, hidden: undefined, grouping_var: undefined, grouping_agg: undefined };
 }
 
 /** Extract the type string for a field (handles all declaration forms). */
@@ -73,10 +120,21 @@ export function fieldEnum(fields, name, enumsMap) {
 }
 
 /**
+ * R4-a (1:1 with backend): is the field declared hidden? Hidden is a VIEW
+ * property — the field is still coerced and persisted; it is excluded from
+ * chart-field pickers and pinned table columns, but stays visible (muted) in
+ * ALL-mode row breakdowns. @returns {boolean}
+ */
+export function fieldHidden(fields, name) {
+  return fieldSpec(fields ? fields[name] : undefined).hidden === true;
+}
+
+/**
  * Resolve the effective chart type for a command, and optionally a field
- * (1:1 with backend, frozen contract C2):
- *   3-arg: field.chart_type ?? command-level chart_type ?? 'barplot'
- *   2-arg (legacy): command-level chart_type exactly ('' when unset/invalid)
+ * (1:1 with backend, frozen contract R4-a — no command-level fallback):
+ *   3-arg: served fieldsDetailed[field].chart_type ?? 'barplot'
+ *     (falls back to the raw fields map when fieldsDetailed is absent)
+ *   2-arg (legacy): 'barplot'
  * @param {object} commandCharts - map of command name → schema object
  * @param {string} commandName
  * @param {string} [fieldName]
@@ -84,10 +142,16 @@ export function fieldEnum(fields, name, enumsMap) {
  */
 export function chartTypeFor(commandCharts, commandName, fieldName) {
   const schema = (commandCharts && commandCharts[commandName]) || {};
-  const commandLevel = SUPPORTED_CHART_TYPES.includes(schema.chart_type) ? schema.chart_type : '';
-  if (fieldName === undefined || fieldName === null) return commandLevel;
+  if (fieldName === undefined || fieldName === null) return 'barplot';
+  if (schema.fieldsDetailed && typeof schema.fieldsDetailed === 'object'
+      && Object.prototype.hasOwnProperty.call(schema.fieldsDetailed, fieldName)) {
+    const ct = schema.fieldsDetailed[fieldName].chart_type;
+    if (SUPPORTED_CHART_TYPES.includes(ct)) return ct;
+    console.warn(`schema: fieldsDetailed chart_type '${ct}' for '${commandName}'/'${fieldName}' is invalid — falling back to 'barplot'`);
+    return 'barplot';
+  }
   const fieldCt = fieldSpec(schema.fields ? schema.fields[fieldName] : undefined).chart_type;
-  return fieldCt || commandLevel || 'barplot';
+  return fieldCt || 'barplot';
 }
 
 /** Declared fields map for a command ({} when none). */
@@ -103,11 +167,15 @@ export function enumsFor(commandCharts, commandName) {
 }
 
 /**
- * Fully resolved per-field specs for a command (1:1 with backend internal):
- * { [fieldName]: { type?, enum?, chart_type } } — chart_type always resolves
- * per C2; `type` is omitted when empty, `enum` when absent.
+ * Fully resolved per-field specs for a command (1:1 with backend internal,
+ * frozen contract R4-a): { [fieldName]: { type?, enum?, chart_type,
+ * hidden?, grouping_var?, grouping_agg? } } — chart_type always present +
+ * valid (field declaration, else 'barplot'); hidden present iff true;
+ * grouping_var/grouping_agg present iff validly declared (self-reference or
+ * unknown target → warn + drop, at resolution time — the UI never
+ * re-validates); `type` is omitted when empty, `enum` when absent.
  */
-function resolveFieldSpecs(fields, commandChart, enumsMap) {
+function resolveFieldSpecs(fields, enumsMap) {
   const out = {};
   for (const [fieldName, entry] of Object.entries(fields)) {
     const spec = fieldSpec(entry);
@@ -115,7 +183,22 @@ function resolveFieldSpecs(fields, commandChart, enumsMap) {
     if (spec.type) detailed.type = spec.type;
     const enumVals = fieldEnum(fields, fieldName, enumsMap);
     if (enumVals) detailed.enum = enumVals;
-    detailed.chart_type = spec.chart_type || commandChart || 'barplot';
+    detailed.chart_type = spec.chart_type || 'barplot';
+    if (spec.hidden === true) detailed.hidden = true;
+    let gv = spec.grouping_var;
+    let ga = spec.grouping_agg;
+    if (gv !== undefined) {
+      if (gv === fieldName) {
+        console.warn(`schema: field '${fieldName}' grouping_var references itself — grouping keys dropped`);
+        gv = undefined;
+      } else if (!GROUPING_RESERVED_VARS.includes(gv) && !Object.prototype.hasOwnProperty.call(fields, gv)) {
+        console.warn(`schema: field '${fieldName}' grouping_var '${gv}' is not a sibling field or reserved token (site|server|platform|os) — grouping keys dropped`);
+        gv = undefined;
+      }
+    }
+    if (gv === undefined) ga = undefined; // agg without a valid target is meaningless
+    if (gv !== undefined) detailed.grouping_var = gv;
+    if (ga !== undefined) detailed.grouping_agg = ga;
     out[fieldName] = detailed;
   }
   return out;
@@ -123,16 +206,16 @@ function resolveFieldSpecs(fields, commandChart, enumsMap) {
 
 /**
  * fieldsDetailed accessor: prefers the served commandCharts[cmd].fieldsDetailed
- * (GET /, C2); for pre-C2 backends without it, computes the same resolution
- * locally from fields + command-level chart_type + enums.
+ * (GET /, R4-a wire invariants); for pre-R4-a backends without it, computes
+ * the same resolution locally from fields + enums (no command-level fallback
+ * remains — a legacy top-level chart_type is ignored).
  */
 export function fieldsDetailedFor(commandCharts, commandName) {
   const schema = (commandCharts && commandCharts[commandName]) || {};
   if (schema.fieldsDetailed && typeof schema.fieldsDetailed === 'object' && Object.keys(schema.fieldsDetailed).length) {
     return schema.fieldsDetailed;
   }
-  const chart = SUPPORTED_CHART_TYPES.includes(schema.chart_type) ? schema.chart_type : '';
-  return resolveFieldSpecs(fieldsFor(commandCharts, commandName), chart, enumsFor(commandCharts, commandName));
+  return resolveFieldSpecs(fieldsFor(commandCharts, commandName), enumsFor(commandCharts, commandName));
 }
 
 /**

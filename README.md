@@ -186,7 +186,11 @@ Command configuration with **global** and **per-command** options (see
 {
   "commands": ["get_server_stats"],
   "command_settings": {
-    "get_server_stats": { "chart_type": "barplot" }
+    "get_server_stats": {
+      "fields": {
+        "CPU Usage (%)": { "type": "percentage", "chart_type": "barplot" }
+      }
+    }
   },
   "require_converttojson": true,
   "powershell_wrapper": true
@@ -198,28 +202,39 @@ Command configuration with **global** and **per-command** options (see
 | Key | Type | Description |
 |-----|------|-------------|
 | `commands` | array | Array of command names (each name is the script base name for file lookup) |
-| `command_settings` | object | Optional per-command overrides for `powershell_wrapper`, `require_converttojson` and `chart_type` |
+| `command_settings` | object | Optional per-command overrides for `powershell_wrapper`, `require_converttojson` and the per-field `fields` rendering contract (below) |
 | `require_converttojson` | boolean | Append `\| ConvertTo-Json` to PS1 scripts that lack it |
 | `powershell_wrapper` | boolean | Wrap PS1 scripts in `powershell -EncodedCommand` for Windows SSH exec |
 
-**`chart_type`** (optional, per-command *and* per-field): tells the dashboard how to render results. Supported values: `barplot`, `scatter`, `pie`, `calendar`. Unknown values warn and fall back.
-
-- **Per-command** (legacy): `command_settings.<cmd>.chart_type` applies to every field of that command that doesn't declare its own.
-- **Per-field** (preferred): a field declared as an object may carry its own `chart_type`:
+**`chart_type`** (per-field — Round 4): tells the dashboard how to render that field's results. Supported values: `barplot`, `scatter`, `pie`, `calendar`. There is **no command-level `chart_type` anymore** (contract R4-a) — the chart widget renders strictly by the field's resolved `chart_type` (undeclared fields resolve to `barplot`); a legacy `command_settings.<cmd>.chart_type` is stripped with a one-time deprecation warning. A field declared as an object carries the key directly:
 
 ```json
 "fields": {
   "Health": { "type": "categorical", "enum": ["healthy", "degraded", "critical"], "chart_type": "pie" },
   "Uptime (s)": { "type": "duration", "chart_type": "barplot" },
+  "RAM Used (GB)": { "type": "number", "chart_type": "barplot", "grouping_var": "site", "grouping_agg": "sum" },
+  "RAM Total (GB)": { "type": "number", "chart_type": "barplot", "hidden": true },
   "Disk Usage (%)": "percentage"
 }
 ```
 
-Resolution order: **field `chart_type`** → **command `chart_type`** → **`barplot`**.
+Two additional per-field keys:
+
+- **`hidden: true`** — view property only (values still coerce/persist): the field is excluded from the chart's field `<select>` and from the results table's PINNED column set; in ALL-mode per-row metric breakdowns it stays visible with a muted `hidden` badge so data remains discoverable.
+- **`grouping_var`** (+ **`grouping_agg`**, `"sum"` default | `"mean"`) — renders a **grouped barplot**: x categories are the target's values (a sibling field of the same command, coerced via the target's declared type, or a reserved row token: `site` → row site, `server` → server id, `platform`/`os` → platform), y is the per-category `sum`/`mean` of the field (tooltip: `<category>: <agg> (N servers)`); missing values group under `—`. Invalid targets/agg warn and are dropped.
+
 The dashboard receives both the raw declaration and a fully-resolved
 `fieldsDetailed` map via `GET /` → `commandCharts.<cmd>.fieldsDetailed.<field>`
-(`{ type?, enum?, chart_type }`). `npm run validate` preserves explicit
-per-field `chart_type` values when syncing from captured mocks.
+(`{ type?, enum?, chart_type, hidden?, grouping_var?, grouping_agg? }` —
+`chart_type` always present; `hidden`/`grouping_*` only when validly
+declared). `npm run validate` preserves explicit per-field `chart_type`
+values when syncing from captured mocks.
+
+**Chart widget layout (Run Detail)**: the Results **table** card sits above
+the chart card, and the "Results by command" selector filters **both** panels
+— "All commands" (unpinned, live or stored) shows the full table plus a
+**summary donut** (Expected / Received / Succeeded / Failed quartet), while
+picking a command shows that command's table and its per-field chart.
 
 **`calendar`** renders a month-grid calendar instead of a plot: every
 parseable date/datetime in the selected field is placed on its day. Each
@@ -490,11 +505,15 @@ islands + Bootstrap 5.3 + ApexCharts + Leaflet) lives in `frontend/`:
   (`results/<runId>/run-manifest.json` + `results.ndjson`, pruned by
   `RESULTS_MAX_RUNS`/`RESULTS_RETENTION_DAYS`) and browsable via
   `GET /results`
-- **Chart types per field**: `commands.json` `command_settings.<cmd>.fields.<f>`
-  may declare a per-field `chart_type` (`barplot`/`scatter`/`pie`); resolution
-  is field → legacy per-command → barplot. `duration` fields are elapsed
-  **seconds** and plot as per-server bars with a seconds/minutes/hours/days/
-  years axis summarizer — see the
+- **Chart types per field** (Round 4, R4-a): `commands.json`
+  `command_settings.<cmd>.fields.<f>` declares a per-field `chart_type`
+  (`barplot`/`scatter`/`pie`/`calendar`) that renders directly — there is no
+  command-level fallback and no plot-type preview chips. `hidden` fields are
+  excluded from the field picker/pinned columns; `grouping_var` +
+  `grouping_agg` fields plot as grouped barplots; with no command pinned the
+  chart panel shows a summary quartet donut instead. `duration` fields are
+  elapsed **seconds** and plot as per-server bars with a
+  seconds/minutes/hours/days/years axis summarizer — see the
   rendering contract in `docs/IMPLEMENTATION_PLAN.md`
 - Same-origin access to the API through an `/api` proxy in both dev (Vite
   plugin) and prod (frontend Express server) — no CORS configuration needed
@@ -514,6 +533,98 @@ Env: `BACKEND_URL` (api upstream, default `http://localhost:3000`),
 `PUBLIC_API_BASE` (default `/api`), `FRONTEND_PORT` (default `8080`),
 `RESULTS_*` (persistence tuning). Layout intent: `docs/wireframes/` +
 `docs/wireframes/STYLE.md`.
+
+## Authentication & Sharing
+
+The API supports cookie-session auth plus revocable public share links
+(contract **R4-c**).
+
+### Users provisioning
+
+Users live in `users.json` at the repo root (**gitignored** — it holds
+password hashes; `users.json.example` documents the shape). Provision with:
+
+```
+npm run add-user -- <username> [--display "Jane Q. Public"] [--role admin]
+```
+
+The CLI prompts **twice** (hidden input, must match) and upserts a
+`{ username, displayName, role, password: { algo: 'scrypt', params, salt,
+hash } }` entry — it creates the file from `{users:[]}` when absent, re-hashes
+existing users, and **never stores plaintext**. The loader hard-rejects a
+store containing a plaintext password or a malformed entry (the server
+refuses to serve it). `node scripts/add-user.js <username> --print-hash`
+prints the JSON block instead of writing, for manual pasting.
+
+### `AUTH_SECRET` generation
+
+Once `users.json` exists, `AUTH_SECRET` is **required** (≥ 32 chars) and the
+server fails fast on boot without it:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+# put the result in .env:  AUTH_SECRET=<64 hex chars>
+```
+
+Related env (see `.env.example`): `AUTH_SESSION_TTL_HOURS` (default `12`),
+`AUTH_COOKIE_SECURE` (`1` → `Secure` cookie attribute), `USERS_FILE`
+(store path override). Sessions are stateless HMAC-signed tokens in the
+`ssh_ops_session` cookie (`HttpOnly; SameSite=Lax; Path=/`) —
+**rotating `AUTH_SECRET` immediately invalidates every live session** (and
+re-running `add-user` for a user invalidates nothing, since tokens carry no
+password material; only the secret rotates them).
+
+### Fail-closed behavior
+
+| State | Protected routes | `GET /auth/status` |
+|---|---|---|
+| No `users.json` and no `AUTH_SECRET` (fresh checkout) | **open** — legacy behavior, one startup warning | `503 auth_not_configured` |
+| `AUTH_SECRET` set, `users.json` missing | **503** `{code:'auth_not_configured'}` — the login page shows the same message | `503 auth_not_configured` |
+| `users.json` exists, `AUTH_SECRET` missing/short or store invalid | server **refuses to boot** (fail-fast); a directly-mounted app answers `503 auth_misconfigured` | `503` |
+| Fully configured | `401 {code:'unauthorized'}` without a valid cookie | `200 {authenticated, user}` |
+
+The server always boots when the users file is simply missing — recovery is
+one command: `npm run add-user <username>` (plus `AUTH_SECRET` in `.env`),
+then restart. There is no `AUTH_DISABLED` escape hatch in v1.
+
+### Endpoints
+
+- `POST /auth/login` `{username, password}` → `200 {success, user:{username, displayName, role}}`
+  + `Set-Cookie: ssh_ops_session=…; Path=/; HttpOnly; SameSite=Lax; Max-Age=…`
+  · `401 {code:'invalid_credentials'}` — identical body for unknown user and
+  wrong password (a dummy scrypt round keeps both equally slow) · `503`
+  `auth_not_configured` when unprovisioned
+- `POST /auth/logout` → clears the cookie and returns `200 {success:true}`
+  **unconditionally** (an expired/invalid cookie still logs out cleanly)
+- `GET /auth/status?format=json` → `{success, authenticated, user|null}`
+- `POST /results/:id/share?format=json` → `200 {success, token,
+  sharePath:"/runs#/<token>"}` — idempotent (same live token twice; a revoked
+  one is re-minted) · `404` unknown run id
+- `DELETE /results/:id/share?format=json` → `200 {success:true}` (revokes)
+- `GET /results/:id/share?format=json` → `200 {success, token|null, revoked}`
+- `GET /public/results/:token` → **no auth**: `200 {success, manifest,
+  results, commandCharts}` (`commandCharts` resolved server-side from the
+  commands present in the run, so the public view renders tables +
+  charts/calendars with full parity to the authenticated view) · `404`
+  `"Run not found or share link revoked"`
+
+### Share link semantics
+
+Tokens are 16 random bytes of hex in `results/share-tokens.json` (revocable —
+the manifest id suffix is too weak to expose). The frontend keeps the token
+in the **URL hash** (`/runs#/<token>`), so it never hits the server or access
+logs; the browser fetches `/public/results/<token>` from there. The public
+page shows a "Shared run — public view" banner. Revoking kills the link
+immediately; re-sharing mints a fresh token.
+
+### Dev-flow migration note
+
+Once auth is engaged, every dashboard page **redirects to `/login`**
+(401 on any guarded API call) until a session exists. If that breaks your
+local flow: either provision a user (`npm run add-user <you>` +
+`AUTH_SECRET`), or delete `users.json` (and `AUTH_SECRET`) to return to open
+legacy mode — the server picks both up per-request (mtime-revalidated), no
+restart needed for user edits.
 
 ## Validation (`npm validate`)
 
@@ -688,6 +799,7 @@ For commands that need different behavior than the globals:
 | `npm start` | Start the real SSH server (port 3000) |
 | `npm test` | Run Jest test suite (152 tests, 9 suites) |
 | `npm run mock` | Start mock-mode server (full pipeline, no SSH) |
+| `npm run add-user` | Provision/re-hash a user (`node scripts/add-user.js <username> [--display ...] [--role admin] [--print-hash]`) — see "Authentication & Sharing" |
 | `npm run e2e` | Run Playwright browser E2E tests |
 | `npm validate` | Validate scripts on test server, save mock fixtures |
 | `npm run frontend:install` | Install the dashboard frontend dependencies |

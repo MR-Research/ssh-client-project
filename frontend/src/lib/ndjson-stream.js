@@ -49,11 +49,13 @@ export function createNdjsonParser(onMessage) {
  * Fetch a URL and stream its NDJSON body.
  * @param {string} url
  * @param {{ onMessage: (obj: object) => void, signal?: AbortSignal,
- *           onError?: (res: Response) => void }} opts
+ *           onError?: (res: Response, body?: object|null) => void }} opts
+ * @param {RequestInit} [init] optional extra fetch init (R4: e.g. the POST
+ *           /run JSON-body alias) — spread under `signal`; back-compatible.
  * @returns {Promise<{ status: number, received: number }>}
  */
-export async function streamNdjson(url, { onMessage, signal, onError } = {}) {
-  const res = await fetch(url, { signal });
+export async function streamNdjson(url, { onMessage, signal, onError } = {}, init = {}) {
+  const res = await fetch(url, { ...init, signal });
   if (!res.ok) {
     // non-200 bodies are single JSON objects (validation/format errors), not a stream
     let errBody = null;

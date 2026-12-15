@@ -6,6 +6,7 @@
 .USAGE
     .\get_pw_expiry_dates.ps1
 #>
+$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 # Ensure the ActiveDirectory module is available
 Import-Module ActiveDirectory -ErrorAction Stop

@@ -3,7 +3,7 @@
  */
 const schemaLib = require('../lib/schema');
 
-describe('getSchema / buildSchemas', () => {
+describe('getSchema / buildSchemas (R4-a: no command-level chart_type)', () => {
   const config = {
     commands: ['cmd_a', 'cmd_b'],
     command_settings: {
@@ -12,28 +12,60 @@ describe('getSchema / buildSchemas', () => {
     }
   };
 
-  test('valid chart_type and fields are returned', () => {
+  test('valid fields are returned; legacy command-level chart_type warns ONCE per command and is stripped (never echoed)', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     const s = schemaLib.getSchema(config, 'cmd_a');
-    expect(s.chart_type).toBe('pie');
+    schemaLib.getSchema(config, 'cmd_a'); // repeat lookup: warn must NOT repeat
+    expect(s).not.toHaveProperty('chart_type'); // top-level key REMOVED (R4-a item 2)
     expect(s.fields).toEqual({ 'Size (MB)': 'number', Name: 'string' });
+    expect(warn.mock.calls.length).toBe(1); // deprecated command-level key warned ONCE
+    expect(warn.mock.calls[0][0]).toBe(
+      'command_settings.cmd_a.chart_type is deprecated (R4-a) — declare chart_type per field; value ignored');
+    warn.mockRestore();
   });
 
-  test('invalid chart_type falls back to empty string; bad fields default to {}', () => {
-    const s = schemaLib.getSchema(config, 'cmd_b');
-    expect(s.chart_type).toBe('');
-    expect(s.fields).toEqual({});
+  test('invalid legacy chart_type value also warns (key present) but is ignored; bad fields default to {}', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const s2 = schemaLib.getSchema(config, 'cmd_b');
+    expect(s2).not.toHaveProperty('chart_type');
+    expect(s2.fields).toEqual({});
+    expect(s2.fieldsDetailed).toEqual({});
+    expect(warn.mock.calls.length).toBe(1); // cmd_a already warned in the previous test (warn-once)
+    expect(warn.mock.calls[0][0]).toContain('cmd_b.chart_type is deprecated');
+    warn.mockRestore();
   });
 
-  test('unknown command yields empty defaults', () => {
+  test('unset command-level chart_type is silent; unknown command yields empty defaults', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     const s = schemaLib.getSchema(config, 'nope');
-    expect(s.chart_type).toBe('');
+    expect(s).not.toHaveProperty('chart_type');
     expect(s.fields).toEqual({});
+    expect(s.fieldsDetailed).toEqual({});
+    expect(warn).not.toHaveBeenCalled(); // only the presence of the key warns
+    warn.mockRestore();
   });
 
-  test('buildSchemas covers every command name', () => {
+  test('per-field resolution: field.chart_type ?? barplot (silent default for legacy files)', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const s = schemaLib.getSchema(config, 'cmd_a'); // legacy command-level 'pie' ignored
+    expect(s.fieldsDetailed['Size (MB)']).toEqual({ type: 'number', chart_type: 'barplot' });
+    expect(s.fieldsDetailed.Name).toEqual({ type: 'string', chart_type: 'barplot' });
+    const mixed = schemaLib.getSchema({
+      command_settings: { c: { fields: { A: { type: 'number', chart_type: 'scatter' }, B: 'number' } } }
+    }, 'c');
+    expect(mixed.fieldsDetailed.A).toEqual({ type: 'number', chart_type: 'scatter' }); // field wins
+    expect(mixed.fieldsDetailed.B).toEqual({ type: 'number', chart_type: 'barplot' }); // silent default
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  test('buildSchemas covers every command name with the R4-a shape', () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     const map = schemaLib.buildSchemas(config, config.commands);
     expect(Object.keys(map)).toEqual(['cmd_a', 'cmd_b']);
-    expect(map.cmd_a.chart_type).toBe('pie');
+    expect(map.cmd_a).not.toHaveProperty('chart_type');
+    expect(map.cmd_b).not.toHaveProperty('chart_type');
+    warn.mockRestore();
   });
 });
 

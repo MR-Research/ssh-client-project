@@ -6,6 +6,9 @@
 export const PALETTE = ['#0d6efd', '#6610f2', '#495057', '#ced4da'];
 export const DONUT_PALETTE = ['#495057', '#ced4da'];
 export const ERROR_COLOR = '#dc3545';
+// R4 item 9 — success green for the summary donut's 'Succeeded' slice
+// (matches the app's badge-ok tone; kept distinct from PALETTE).
+export const SUCCESS_COLOR = '#198754';
 export const GRID_COLOR = '#dee2e6';
 export const FORE_COLOR = '#495057';
 

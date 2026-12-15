@@ -6,7 +6,8 @@
 // Hides itself while a #run/<id> hash route is open (RunDetail takes over).
 import { useEffect, useState } from 'react';
 import { listRuns } from '../lib/api';
-import { useRunHash } from '../lib/use-hash-route';
+import { useRunHash, parseShareToken } from '../lib/use-hash-route';
+import ShareButton from './ShareButton.jsx';
 
 const PAGE = 20;
 const RETENTION_CAP = 200; // backend prunes beyond 200 runs / 7 days
@@ -24,7 +25,7 @@ const durationOf = r => {
 const EMPTY = { command: '', site: '', from: '', to: '' };
 
 export default function RunList() {
-  const { runId, openRun } = useRunHash();
+  const { runId, shareToken, openRun } = useRunHash();
   const [runs, setRuns] = useState(null);
   const [error, setError] = useState(null);
   const [page, setPage] = useState(1);
@@ -32,17 +33,28 @@ export default function RunList() {
   const [applied, setApplied] = useState(EMPTY);
 
   useEffect(() => {
+    // R4-c: a share-token hash renders the PUBLIC run view (RunDetail) — the
+    // cookie-gated history fetch would 401 for an anonymous viewer, so skip
+    // it while the share route is open. `parseShareToken()` covers the first
+    // run of this effect (the hook's shareToken syncs one tick later — see
+    // use-hash-route): the fetch must not fire in that window either.
+    if (shareToken || parseShareToken()) {
+      setRuns(null);
+      setError(null);
+      return undefined;
+    }
     let alive = true;
     listRuns(RETENTION_CAP)
       .then(r => alive && (setRuns(r.runs || []), setError(null)))
       .catch(e => alive && (setError(String(e?.message || e)), setRuns([])));
     return () => { alive = false; };
-  }, []);
+  }, [shareToken]);
 
   // Reset to first page whenever filters change
   useEffect(() => { setPage(1); }, [applied]);
 
-  if (runId) return null; // RunDetail panel is open
+  // RunDetail panel is open (stored OR public share route).
+  if (runId || shareToken) return null;
 
   const all = runs || [];
   const commandOptions = [...new Set(all.map(commandOf))];
@@ -151,9 +163,13 @@ export default function RunList() {
                     </td>
                     <td>{durationOf(r)}</td>
                     <td>
-                      <button type="button" className="btn btn-outline-primary btn-sm" onClick={() => openRun(r.id)}>
-                        View
-                      </button>
+                      <div className="d-flex align-items-center gap-1" onClick={e => e.stopPropagation()}>
+                        <button type="button" className="btn btn-outline-primary btn-sm" onClick={() => openRun(r.id)}>
+                          View
+                        </button>
+                        {/* R4-c: per-row share action (hides itself on 401/404/503) */}
+                        <ShareButton runId={r.id} variant="sm" />
+                      </div>
                     </td>
                   </tr>
                 ))}

@@ -73,8 +73,8 @@ npm validate
 On every successful validation (and on every skipped-valid re-sync), `validate.js` updates `commands.json` automatically:
 
 - The command name is added to the `commands` array if missing
-- `command_settings[name].chart_type` is created with an **empty default (`""`)** — set it manually to `"barplot"`, `"scatter"` or `"pie"`; validation never overwrites a value you chose
-- `command_settings[name].fields` maps **each result property name → data type** (`string`, `number`, `boolean`, `object`, `array`), inferred from the captured mock output. Fields with an empty (`""`) or missing type are filled in; types you set explicitly are preserved as overrides
+- **Round 4 (R4-a): there is no command-level `chart_type` anymore.** Chart type is declared PER FIELD in `command_settings[name].fields` as object form `{ "type": ..., "chart_type": ... }` (values: `barplot` | `scatter` | `pie` | `calendar`). `validate` never writes a command-level `chart_type`; a legacy command-level value found during sync is migrated into every field lacking one and the key is deleted (warned once) — existing per-field `chart_type`/`enum` values are never overwritten, and `hidden` / `grouping_var` / `grouping_agg` keys are preserved verbatim, never invented. New fields sync as object form `{ "type": ... , "chart_type": "barplot" }`
+- `command_settings[name].fields` maps **each result property name → data type** (`string`, `number`, `boolean`, `object`, `array`), inferred from the captured mock output. Fields with an empty (`""`) or missing type are filled in; types you set explicitly are preserved as overrides. R4-a view/grouping keys per field: `hidden` (`true` = hidden from pickers/pinned columns, still coerced/persisted), `grouping_var` (sibling field name or reserved row token `site` | `server` | `platform` | `os`), `grouping_agg` (`sum` default | `mean`)
 
 Example after validating `my_new_script`:
 
@@ -82,11 +82,10 @@ Example after validating `my_new_script`:
 {
   "command_settings": {
     "my_new_script": {
-      "chart_type": "",
       "fields": {
-        "Disk Free (GB)": "number",
-        "Disk Total (GB)": "number",
-        "Health": "string"
+        "Disk Free (GB)": { "type": "number", "chart_type": "barplot" },
+        "Disk Total (GB)": { "type": "number", "chart_type": "barplot" },
+        "Health": { "type": "string", "chart_type": "barplot" }
       }
     }
   }

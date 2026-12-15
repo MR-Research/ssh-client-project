@@ -83,29 +83,46 @@ never named ones like `&mdash;`).
 - **Charts axes**: grid lines #dee2e6; data series #0d6efd (solid) and
   #6610f2 (dashed 6 3); failure marker circle fill #dc3545.
 
-## 6. Plot-type idiom (per-command rendering context)
+## 6. Plot-type idiom (per-field rendering context — R4-a)
 
-Each command may declare a `chart_type` in `commands.json`
-(`command_settings[name].chart_type`), exposed by the API via `GET /` →
-`commandCharts`. Supported values: **barplot**, **scatter**, **pie**. Every
-chart panel in the wireframes that visualizes run results MUST indicate this
-drives its rendering:
+Since Round 4 (contract R4-a) there is **no command-level `chart_type`** —
+`command_settings[name].chart_type` was removed from `commands.json`. Every
+FIELD declares its own `chart_type` (`"type": ... , "chart_type": ...` object
+form; values **barplot | scatter | pie | calendar**), exposed by `GET /` →
+`commandCharts[<cmd>].fieldsDetailed[<field>].chart_type` (always present;
+undeclared fields resolve to `barplot`). A field additionally supports
+`hidden: true` (absent from the chart-field picker and pinned table columns;
+still shown, muted, in ALL-mode row breakdowns) and grouped barplots via
+`grouping_var` (sibling field or reserved row token site|server|platform|os)
++ `grouping_agg` (`sum` default | `mean`). Every chart panel in the wireframes
+that visualizes run results MUST indicate this per-field drive:
 
-- A **plot-type chip group** next to the chart title:
-  three small chips `barplot / scatter / pie` — h=20 rx=10, 10px text;
-  the ACTIVE one uses fill #0d6efd with #ffffff text, inactive fill #e9ecef
-  stroke #ced4da with #495057 text.
-- A one-line meta under or beside the chart title, 10px #6c757d:
-  `chart type from command chart_type (barplot | scatter | pie) — per run`.
-- The example wireframes always show a barplot active (get_server_stats); the
-  caption notes that other commands may render the same run as scatter or pie.
+- The active widget type derives from the SELECTED FIELD's `chart_type` in
+  `fieldsDetailed` (field → `barplot`), not from any command-level value.
+- **⚠ Chip group pending removal (Wave 2):** the plot-type chip group shown in
+  the existing wireframes (three small chips `barplot / scatter / pie` — h=20
+  rx=10, 10px text; active fill #0d6efd with #ffffff text, inactive fill
+  #e9ecef stroke #ced4da with #495057 text) is a Round-3 idiom and is REMOVED
+  from the chart widget in the Round-4 Wave-2 UI pass (chart type is now fixed
+  per field; only the field `<select>` remains). Wireframes keep the chip glyph
+  as the current-shape reference until that pass lands; new wireframes should
+  omit it.
+- One-line meta under or beside the chart title, 10px #6c757d:
+  `chart type from field chart_type (barplot | scatter | pie | calendar) — per field`.
+- The example wireframes always show a barplot active (get_server_stats);
+  `get_server_stats` additionally demonstrates the R4-a grouping keys
+  (`RAM Used (GB)` barplot grouped by `site`, summed) and `hidden: true`
+  (`RAM Total (GB)` — absent from the picker, muted badge in row breakdowns);
+  the caption notes that other fields of the same command may render the same
+  run as scatter/pie/calendar independently.
 
 ## 7. Run Detail panel idiom (shared across pages)
 
 The **Run Detail panel** (from wireframe 03 Panel B) is the canonical
 read-only result viewer and is reused on every page that shows run results:
 panel title `Run Detail` + mono run id + status badge + `GET /api/results/:id`
-meta; compact KPI card row; plot-type chips (§6) + time-series chart; frozen
+meta; compact KPI card row; time-series chart (plot-type chips §6 — chip
+glyph pending Wave-2 removal) + frozen
 results table; optional map thumbnail when width allows.
 
 ## 5. Wireframe 3 reference idiom (structure to reuse on all pages)
@@ -122,9 +139,9 @@ the shared visual language above.
 Current page compositions (post-harmonization):
 - **01 Main Dashboard**: KPI hero row → map + Servers by Site + Servers by OS →
   Recent Runs (left) + Quick Actions (right) → **Run Detail row** (full-width,
-  §7 idiom, showing the most recent run with plot-type chips).
+  §7 idiom, showing the most recent run; §6 plot-type chip pending removal).
 - **02 Live Run**: run header → KPI strip → filter chips → **Live Results
   (left) + Live Activity Log (right), side-by-side** → **Run Detail row**
   (full-width, §7). There are NO per-server "CPU by Server" / "RAM Usage by
   Server" chart panels — result plots live in the Run Detail row and are
-  driven by the command's `chart_type` (§6).
+  driven per field by the field's `chart_type` in `fieldsDetailed` (§6).

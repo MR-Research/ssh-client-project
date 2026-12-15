@@ -169,18 +169,19 @@ describe('metrics.js envelopeRows — array-output expansion (ESM)', () => {
 describe("SUPPORTED_CHART_TYPES includes 'calendar' (parity)", () => {
   const backend = require('../lib/schema.js');
 
-  test('backend accepts calendar per-field and command-level', () => {
+  test('backend accepts calendar per-field (R4-a: field-level only, no command-level key)', () => {
     expect(backend.SUPPORTED_CHART_TYPES).toContain('calendar');
     expect(backend.fieldSpec({ type: 'datetime', chart_type: 'calendar' }).chart_type).toBe('calendar');
     const schema = {
-      chart_type: 'calendar',
+      // a legacy command-level chart_type must be ignored/stripped under R4-a
+      chart_type: 'scatter',
       fields: { PasswordExpires: { type: 'datetime', chart_type: 'calendar' } }
     };
     const built = backend.getSchema(
       { command_settings: { get_pw_expiry_dates: schema } },
       'get_pw_expiry_dates'
     );
-    expect(built.chart_type).toBe('calendar');
+    expect(built).not.toHaveProperty('chart_type');
     expect(built.fieldsDetailed.PasswordExpires.chart_type).toBe('calendar');
   });
 
