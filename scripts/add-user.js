@@ -104,10 +104,20 @@ let waitingResolve = null;
 function ensurePromptRl() {
   if (sharedRl && !sharedRl.closed) return sharedRl;
   sharedRl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  // Mute EVERYTHING the interface would write (key echo, history, etc.).
+  // Mute EVERYTHING the interface would write (its own echo, history, etc.).
   sharedRl._writeToOutput = () => {};
+  // TTY: disable CANONICAL echo too — readline's mute only covers readline's
+  // own output; without raw mode the line discipline echoes typed characters
+  // (password visible). Raw keeps Enter/backspace working via readline's
+  // keypress layer (verified: 'line' events still deliver correct values).
+  if (process.stdin.isTTY) {
+    try { process.stdin.setRawMode(true); } catch (e) { /* non-tty stdin */ }
+  }
   sharedRl.on('line', line => {
     const v = String(line == null ? '' : line).replace(/\r$/, '').trim();
+    // Every responded line terminates its input line in the terminal
+    // (TTY AND piped) — echoing is muted, so this is the only newline.
+    process.stdout.write('\n');
     if (waitingResolve) { const r = waitingResolve; waitingResolve = null; r(v); }
     else lineQueue.push(v);
   });
@@ -127,9 +137,8 @@ function promptHidden(question) {
   process.stdout.write(question);
   ensurePromptRl();
   if (lineQueue.length) {
-    const v = lineQueue.shift();
-    process.stdout.write('\n');
-    return Promise.resolve(v);
+    // The newline for this line was already written by the 'line' handler.
+    return Promise.resolve(lineQueue.shift());
   }
   return new Promise(resolve => { waitingResolve = resolve; });
 }
@@ -140,6 +149,11 @@ function closePromptRl() {
   sharedRl = null;
   lineQueue.length = 0;
   waitingResolve = null;
+  // ALWAYS restore cooked mode — leaving the terminal raw after exit would
+  // break the user's shell.
+  if (process.stdin.isTTY) {
+    try { process.stdin.setRawMode(false); } catch (e) { /* ignore */ }
+  }
 }
 
 function parseArgs(argv) {
@@ -204,12 +218,21 @@ async function main(argv = process.argv.slice(2)) {
     }
   } catch (e) {
     console.error(`add-user: ${e.message}`);
+    closePromptRl();
     process.exit(1);
   }
 }
 
 if (require.main === module) {
-  main().catch(e => { console.error(`add-user: ${e.message}`); process.exit(1); });
+  main()
+    .then(() => {
+      // Deterministic CLI termination: the shared readline holds stdin open
+      // and an interactive TTY stdin never reaches EOF (piped runs do), so
+      // without this the process hangs after success.
+      closePromptRl();
+      process.exit(process.exitCode || 0);
+    })
+    .catch(e => { console.error(`add-user: ${e.message}`); process.exit(1); });
 }
 
 module.exports = { hashPassword, upsertUser, promptHidden, closePromptRl, main, USERS_FILE, ROLES };
