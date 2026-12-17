@@ -477,6 +477,17 @@ function connectAndExecute(server, command, writeNDJSON, commandName, commandLis
               return;
             }
 
+            // Windows long-script transport (cmd.exe 8191-char command-line
+            // limit): when buildCommandList degraded the command to the
+            // fixed `-Command -` form, the pre-wrap script rides the SSH
+            // stdin stream instead of the command line. stream.end(data)
+            // writes and closes stdin in one step; PowerShell executes the
+            // piped content on EOF and its stdout/stderr still flow through
+            // the handlers below.
+            if (command.stdinContent != null) {
+              stream.end(Buffer.from(command.stdinContent, 'utf8'));
+            }
+
             // Item 1 (Round 4): accumulate the raw bytes of BOTH streams, then
             // decode exactly once on close. The old per-chunk string-concat
             // capture (toString per chunk) mangled multibyte UTF-8 sequences

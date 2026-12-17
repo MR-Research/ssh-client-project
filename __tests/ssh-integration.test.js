@@ -451,6 +451,49 @@ describe('Platform command resolution (lib/scripts.js)', () => {
     expect(decoded).toEqual(expectedInner);
   });
 
+  describe('Long-script stdin transport (cmd.exe 8191-char command-line limit)', () => {
+    // get_pw_expiry_dates.ps1 (~3KB of AD user data) pushes -EncodedCommand
+    // (base64 UTF-16LE ≈ 2.67× script bytes) past cmd.exe's hard limit →
+    // "The command line is too long." The wrapper degrades to the fixed
+    // `-Command -` form; the script content rides SSH stdin instead.
+    test('MAX_INLINE_ENCODED_COMMAND_CHARS stays under cmd.exe\'s 8191 hard limit', () => {
+      expect(scripts.MAX_INLINE_ENCODED_COMMAND_CHARS).toBeLessThan(8191);
+      expect(typeof scripts.STDIN_POWERSHELL_COMMAND).toBe('string');
+      expect(scripts.STDIN_POWERSHELL_COMMAND).toContain('-Command -');
+    });
+
+    test('long script → `-Command -` command + stdinContent; small script unchanged', () => {
+      const commandList = scripts.buildCommandList(commandsConfig);
+      const long = commandList.find(e => e.name === 'get_pw_expiry_dates');
+      const small = commandList.find(e => e.name === 'get_server_stats');
+
+      expect(long.windows).toBe(scripts.STDIN_POWERSHELL_COMMAND);
+      expect(long.windows.length).toBeLessThan(120); // fixed-size command line
+      expect(long.stdinContent).toBeTruthy();
+      // The stdin content is exactly the payload that WOULD have overflowed:
+      expect(scripts.wrapPowerShellCommand(long.stdinContent).length)
+        .toBeGreaterThan(scripts.MAX_INLINE_ENCODED_COMMAND_CHARS);
+
+      expect(small.windows).toMatch(/^powershell -NonInteractive -ExecutionPolicy Bypass -EncodedCommand /);
+      expect(small.stdinContent).toBeNull();
+      expect(small.windows.length).toBeLessThan(scripts.MAX_INLINE_ENCODED_COMMAND_CHARS);
+    });
+
+    test('stdinContent round-trips the ps1 file bytes (no wrapper prefix, UTF-8 encodable)', () => {
+      const entry = scripts.buildCommandList(commandsConfig).find(e => e.name === 'get_pw_expiry_dates');
+      const raw = fs.readFileSync(path.join(PROJECT_ROOT, 'scripts', 'ps1', 'get_pw_expiry_dates.ps1'), 'utf8');
+      // Content = script plus optional ' | ConvertTo-Json' suffix per settings.
+      const per = commandsConfig.command_settings && commandsConfig.command_settings.get_pw_expiry_dates;
+      const settings = scripts.resolveCommandSettings('get_pw_expiry_dates', per, commandsConfig);
+      const expectedInner = (settings.requireConvertToJson && !raw.includes('ConvertTo-Json'))
+        ? raw + ' | ConvertTo-Json'
+        : raw;
+      expect(entry.stdinContent).toEqual(expectedInner);
+      // server.js feeds it as Buffer.from(..., 'utf8') — must be utf8-encodable.
+      expect(Buffer.from(entry.stdinContent, 'utf8').toString('utf8')).toEqual(entry.stdinContent);
+    });
+  });
+
   describe('PowerShell wrapper (configurable)', () => {
     test('wrapPowerShellCommand produces valid powershell -EncodedCommand', () => {
       const wrapped = scripts.wrapPowerShellCommand('Write-Output "hello"');
