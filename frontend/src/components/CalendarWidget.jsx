@@ -264,7 +264,7 @@ export default function CalendarWidget({ rows = [], field = '', height = 300, di
           </div>
 
           {/* Weekday header */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 2 }}>
             {WEEKDAYS.map(w => (
               <div key={w} className="small text-center fw-bold pb-1" style={{ color: '#6c757d', fontSize: 10, textTransform: 'uppercase', letterSpacing: 0.4 }}>
                 {w}
@@ -274,7 +274,7 @@ export default function CalendarWidget({ rows = [], field = '', height = 300, di
 
           {/* Day grid — CSS grid keeps chip flow simple; calendar is naturally
               taller than a fixed chart, so height flows around `height` as a min. */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2, minHeight: bodyH }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 2, minHeight: bodyH }}>
             {cells.map(({ d, inMonth, key }) => {
               const isToday = dayKey(d) === dayKey(new Date());
               const dayEvents = byDay.get(key) || [];

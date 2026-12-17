@@ -93,11 +93,15 @@ export default function CalendarListView({ events = [], today, disabled = false,
   const addStyle = disabled ? { opacity: 0.5, pointerEvents: 'none' } : undefined;
 
   return (
-    <div data-testid="calendar-list" style={addStyle} className="h-100 d-flex flex-column">
+    // minWidth/maxWidth 0/100%: as a flex item of the col this div's
+    // min-width:auto floor (min-content of the nowrap label rows — long AD
+    // "site · DisplayName"s measure ~260px+) used to blow the box past the
+    // col-xl-5 column and the card. Rows now truncate inside the column.
+    <div data-testid="calendar-list" style={{ ...addStyle, minWidth: 0, maxWidth: '100%' }} className="h-100 d-flex flex-column">
       {/* Header: count badge + segment + independent site select */}
-      <div className="d-flex flex-wrap align-items-center gap-2 mb-1">
+      <div className="d-flex flex-wrap align-items-center gap-2 mb-1" style={{ minWidth: 0 }}>
         <span className="small fw-bold" style={{ color: '#343a40' }}>list ({visible.length})</span>
-        <span className="btn-group btn-group-sm" role="group" aria-label="List time filter">
+        <span className="btn-group btn-group-sm" role="group" aria-label="List time filter" style={{ flexWrap: 'wrap' }}>
           {SEGMENTS.map(([s, label]) => (
             <button
               key={s}
@@ -118,7 +122,7 @@ export default function CalendarListView({ events = [], today, disabled = false,
         </span>
         <select
           className="form-select form-select-sm"
-          style={{ width: 'auto', marginLeft: 'auto' }}
+          style={{ width: 'auto', maxWidth: '100%', marginLeft: 'auto', minWidth: 0 }}
           value={siteSel}
           disabled={disabled}
           onChange={e => setSiteSel(e.target.value)}
@@ -132,7 +136,7 @@ export default function CalendarListView({ events = [], today, disabled = false,
       {/* Scroll region — max-height tracks the calendar so both columns sit level */}
       <div
         className="border rounded flex-grow-1"
-        style={{ maxHeight: Math.max(120, maxHeight), overflowY: 'auto', background: '#fff' }}
+        style={{ maxHeight: Math.max(120, maxHeight), overflowY: 'auto', overflowX: 'hidden', minWidth: 0, maxWidth: '100%', background: '#fff' }}
         aria-label="Calendar event list"
       >
         {!visible.length ? (
@@ -148,6 +152,7 @@ export default function CalendarListView({ events = [], today, disabled = false,
                 className={`d-flex align-items-center gap-2 px-2 py-1 ${i < visible.length - 1 ? 'border-bottom' : ''}`}
                 style={{
                   fontSize: 12,
+                  minWidth: 0, maxWidth: '100%', overflow: 'hidden',
                   background: hl ? '#eef4ff' : (isPast ? '#fafbfc' : '#fff'),
                   boxShadow: hl ? 'inset 0 0 0 2px #0d6efd' : undefined,
                   opacity: isPast ? 0.75 : 1
