@@ -53,16 +53,18 @@ const FIXTURES = [
   { op: 'parseList', arg: '  a , b ,,a, c ' },
   { op: 'parseList', arg: ['x', 'x', 'y'] },
   { op: 'parseList', arg: ['ok', 42] },
-  // togglePicker cross-clearing invariant
+  // togglePicker: pure per-facet toggles (R4-b-2 — facets coexist, no cross-clear;
+  // containment is a plan-time check, so these fixtures still parity-check the reducer)
   { op: 'toggle', sel: { commands: [], sites: [], servers: [] }, facet: 'sites', value: 'S1' },
   { op: 'toggle', sel: { commands: [], sites: ['S1'], servers: [] }, facet: 'servers', value: 'WIN-A' },
   { op: 'toggle', sel: { commands: [], sites: ['S1'], servers: ['WIN-A'] }, facet: 'sites', value: 'S2' },
+  { op: 'toggle', sel: { commands: ['get_server_stats'], sites: ['S1'], servers: ['WIN-A'] }, facet: 'sites', value: 'S1' },
   { op: 'toggle', sel: { commands: ['get_server_stats'], sites: [], servers: ['WIN-A'] }, facet: 'servers', value: 'WIN-B' },
   // selectionQuery / selectionLabel
   { op: 'query', sel: { commands: [], sites: [], servers: [] } },
   { op: 'query', sel: { commands: ['get_server_stats', 'multi_cmd_demo'], sites: ['S1'], servers: [] } },
   { op: 'query', sel: { commands: [], sites: [], servers: ['WIN-A', 'S2/WIN-B'] } },
-  // validateSelectionSyntax
+  // validateSelectionSyntax (R4-b-2: combined sites+servers passes syntax; containment is plan-stage)
   { op: 'syntax', sel: { commands: [], sites: ['S1'], servers: ['WIN-A'] } },
   { op: 'syntax', sel: { commands: ['get_server_stats'], sites: [], servers: [] } },
   { op: 'syntax', sel: { commands: [], sites: [], servers: ['WIN,A'] } },
@@ -74,6 +76,10 @@ const FIXTURES = [
   { op: 'plan', sel: { commands: [], sites: ['S1'], servers: [] } },
   { op: 'plan', sel: { commands: ['get_pw_expiry_dates'], sites: ['S1'], servers: [] } }, // linux skips
   { op: 'plan', sel: { commands: [], sites: [], servers: ['WIN-A'] } },
+  { op: 'plan', sel: { commands: [], sites: ['S1'], servers: ['WIN-A'] } },                 // R4-b-2: contained → ok:true
+  { op: 'plan', sel: { commands: [], sites: ['S2'], servers: ['WIN-A'] } },                 // R4-b-2: sites_not_covering
+  { op: 'plan', sel: { commands: [], sites: ['S1'], servers: ['WIN-A', 'S2/WIN-B'] } },     // R4-b-2: mixed — covered + offender
+  { op: 'plan', sel: { commands: [], sites: ['S1'], servers: ['DUP'] } },                   // R4-b-2: ambiguous_server beats sites_not_covering
   { op: 'plan', sel: { commands: [], sites: [], servers: ['DUP'] } },                      // ambiguous
   { op: 'plan', sel: { commands: [], sites: [], servers: ['S2/DUP'] } },                   // qualified
   { op: 'plan', sel: { commands: [], sites: ['NOPE'], servers: [] } },                     // unknown_site

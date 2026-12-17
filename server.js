@@ -994,9 +994,16 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
 // (bool), deprecated commandName= alias. Empty facet = all.
 //
 // Failures: 400 {success:false, reason:'selection.<code>', message, details?}
-//   codes: too_large | mutually_exclusive | invalid_server_spec |
-//          command_conflict | unknown_site | unknown_server | unknown_command |
-//          ambiguous_server | site_has_no_servers | no_commands_configured
+//   Codes, in frozen stage priority (R4-b-2 amends R4-b: sites+servers are
+//   CONTAINED, not mutually exclusive — the exclusion code was REMOVED,
+//   not aliased; planSelection does all of this math, this route stays a
+//   thin wrapper):
+//   too_large → command_conflict → invalid_server_spec →
+//   unknown_command/no_commands_configured → unknown_site →
+//   ambiguous_server/unknown_server → sites_not_covering
+//     { servers: [uncovered specs, selection order],
+//       sites: [selected site ids],
+//       covered: [[siteId, name] resolved-ok pairs, resolution order] }
 //   (contrast: the legacy /sites* routes 500 on a bad commandName)
 //
 // Success: 200 chunked NDJSON — one envelope per planned (server, command)

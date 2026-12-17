@@ -16,10 +16,14 @@
 //     the details panel. Wraps to two rows <md.
 //   • SELECTION PANEL (Round-4 item 11, #rc-picker, RunPicker): a fixed panel
 //     reusing the drawer geometry, with the three facet sections (Commands /
-//     Sites / Servers), search, per-section All/None, and the mutual-
-//     exclusion notes. Mutually exclusive with the details drawer — a single
-//     `panel` state (null | 'selection' | 'details') guarantees only one
-//     panel is open.
+//     Sites / Servers) and search + per-section All/None. R4-b-2:
+//     sites and servers are CO-ENABLED — the picker enforces the containment
+//     invariant visually (Servers lists only servers of the selected sites
+//     ∪ the chosen specs' sites; an uncovered combo surfaces the frozen
+//     sites_not_covering hint and the plan error in the footer), and Start
+//     stays disabled while the plan fails. Mutually exclusive with the
+//     details drawer (panel exclusivity) — a single `panel` state (null |
+//     'selection' | 'details') guarantees only one panel is open.
 //   • DETAILS DRAWER (#rc-drawer, `.bottombar-drawer`, above the strip,
 //     ≤45vh with internal scrolling; near-full-height on small screens): the
 //     full results area — Summarized/Raw tabs, the item-4 SELECTOR FILTERS
@@ -29,7 +33,8 @@
 //
 // EXECUTION SELECTION vs DISPLAY FILTERS: the `selection` state
 // ({ commands, sites, servers } — the frontend mirror of lib/selection.js;
-// togglePicker enforces the sites/servers mutual exclusivity) drives WHAT IS
+// togglePicker is a pure per-facet toggle; sites⊆servers containment is
+// enforced at plan time (R4-b-2: selection.sites_not_covering)) drives WHAT IS
 // EXECUTED: Start builds the URL via api.runSelectionUrl(selection) →
 // GET /run, which streams NDJSON exactly like the legacy /sites endpoints
 // (400 bodies { success:false, reason, message, details? } surface through
@@ -82,12 +87,15 @@ export default function RunConsole() {
   const [discoveryError, setDiscoveryError] = useState(null);
 
   // Round-4 item 12: the execution selection (replaces scopeSel + command).
-  // { commands: [], sites: [], servers: [] } — empty facet = all; sites and
-  // servers are mutually exclusive (enforced by togglePicker in the mirror).
+  // { commands: [], sites: [], servers: [] } — empty facet = all. R4-b-2:
+  // sites and servers COEXIST (containment, not exclusion) — togglePicker is
+  // a pure per-facet toggle; containment is a PLANNING rule (planSelection
+  // fails selection.sites_not_covering when a chosen server is not on any
+  // selected site) that the picker surfaces, not a state invariant.
   const [selection, setSelection] = useState(emptySelection());
   // One panel at a time above the strip: null | 'selection' | 'details'
-  // (replaces drawerOpen; the picker and the details drawer are mutually
-  // exclusive by construction).
+  // (panel exclusivity only — the picker and the details drawer never open
+  // together; the sites/servers FACETS are independent, R4-b-2).
   const [panel, setPanel] = useState(null);
   const [pickerTrigger, setPickerTrigger] = useState(null); // strip trigger id that opened the picker
   const [summarize, setSummarize] = useState(true);
@@ -194,6 +202,44 @@ export default function RunConsole() {
     ? new Set(preview.skipped.map(s => `${s.siteId}\u0000${s.server}`)).size
     : 0;
 
+  // ── R5-2: --app-bottombar-h = the MEASURED .bottombar total height ──────
+  // The strip renders at its natural height (Base.astro no longer enforces
+  // a height, and the old inline height:'auto' override is gone with it), so
+  // the bar's real extent is whatever the content needs — 2px border-top +
+  // strip padding + one row per wrapped line + the blocked-pair warning row
+  // when shown. Every consumer (drawer/picker bottom anchor, <768px
+  // max-height calcs, .main-col padding) reads the var, so the var must
+  // track the measured bar or they overlap it (Round-5 root cause — see the
+  // Base.astro shell comment for the measured breakdown).
+  // Measurement anchor: the .bottombar ELEMENT's offsetHeight (the border
+  // box — includes the 2px border-top, i.e. the WHOLE bar, not just the
+  // strip box). Written on mount; a ResizeObserver on the bar tracks
+  // content-driven growth/shrink (warning row toggling, viewport wrap);
+  // without ResizeObserver the window-resize listener plus a re-measure on
+  // blockedServers (warning row) state change cover the same transitions.
+  // The static :root literals (Base.astro) remain the pre-JS fallback.
+  const measureBar = useCallback(() => {
+    const bar = document.querySelector('.bottombar');
+    if (!bar) return;
+    const h = bar.offsetHeight;
+    if (h > 0) document.documentElement.style.setProperty('--app-bottombar-h', `${h}px`);
+  }, []);
+  useEffect(() => {
+    const bar = document.querySelector('.bottombar');
+    if (!bar) return;
+    measureBar();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(measureBar);
+      ro.observe(bar);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', measureBar);
+    return () => window.removeEventListener('resize', measureBar);
+  }, [measureBar]);
+  useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') measureBar();
+  }, [blockedServers, measureBar]);
+
   const openPicker = useCallback((triggerId) => {
     setPickerTrigger(triggerId);
     setPanel('selection'); // mutually exclusive with the details drawer
@@ -209,10 +255,9 @@ export default function RunConsole() {
         sites: Array.isArray(s.sites) ? s.sites.slice() : [],
         servers: Array.isArray(s.servers) ? s.servers.slice() : []
       };
-      // Same clearing invariant as togglePicker: sites and servers are
-      // mutually exclusive — setting one facet clears the other.
-      if (facet === 'sites') n.servers = [];
-      else if (facet === 'servers') n.sites = [];
+      // R4-b-2: per-facet set only — NO cross-clear (the old sites/servers
+      // mutual exclusion is gone; containment is enforced by planSelection
+      // + the picker's filtering/hint, never by state clearing).
       n[facet] = (values || []).slice();
       return n;
     });
@@ -745,12 +790,13 @@ export default function RunConsole() {
 
       {/* Collapsed strip — always visible; the fixed positioning itself comes
           from Base.astro's .bottombar shell (position:fixed; bottom:0;
-          z-index above content/map, below modals; height
-          var(--app-bottombar-h)). Wraps to two rows <md. When a selected
-          command is blocked on a selected server, the strip grows (height
-          auto) so the blocked-pair warning gets its own row. */}
-      <div className="bottombar-strip" role="toolbar" aria-label="Run console"
-        style={blockedServers > 0 ? { height: 'auto' } : undefined}>
+          z-index above content/map, below modals). R5-2: the strip height is
+          always NATURAL — when a selected command is blocked on a selected
+          server the warning row wraps to its own line and the bar grows, and
+          the measured height is written back to --app-bottombar-h (see the
+          R5-2 effect above) so the drawer/picker/main-col keep their flush
+          anchoring. Wraps to two rows <md. */}
+      <div className="bottombar-strip" role="toolbar" aria-label="Run console">
         <div className="rc-strip-main" style={{ flexWrap: 'wrap' }}>
           {running ? (
             <button type="button" className="btn btn-outline-danger btn-sm" onClick={() => abortRef.current?.abort()}>

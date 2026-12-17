@@ -1,7 +1,8 @@
 'use strict';
 
 /**
- * Pure unit tests for lib/selection.js (Round-4 contract R4-b).
+ * Pure unit tests for lib/selection.js (Round-4 contract R4-b, as amended by
+ * Round-5 R4-b-2: sites∩servers containment replaces mutual exclusion).
  * No HTTP, no fs, no SSH — the fleet is an in-memory ctx and the hierarchy
  * check is a plain function.
  *
@@ -87,24 +88,25 @@ describe('emptySelection / togglePicker', () => {
     expect(emptySelection()).toEqual({ commands: [], sites: [], servers: [] });
   });
 
-  test('toggling a server clears sites; toggling a site clears servers; never both', () => {
+  test('toggling one facet leaves the others untouched (R4-b-2: facets are independent)', () => {
     let sel = emptySelection();
     sel = togglePicker(sel, 'sites', 'S1');
     expect(sel.sites).toEqual(['S1']);
     expect(sel.servers).toEqual([]);
 
+    // Picking a server no longer clears the selected sites (containment is a plan-time check)
     sel = togglePicker(sel, 'servers', 'A');
     expect(sel.servers).toEqual(['A']);
-    expect(sel.sites).toEqual([]); // cross-cleared
+    expect(sel.sites).toEqual(['S1']); // preserved — no cross-clear
 
     sel = togglePicker(sel, 'sites', 'S2');
+    expect(sel.sites).toEqual(['S1', 'S2']); // preserved — no cross-clear
+    expect(sel.servers).toEqual(['A']);
+
+    // toggling the same value off removes it (other facets stay untouched)
+    sel = togglePicker(sel, 'sites', 'S1');
     expect(sel.sites).toEqual(['S2']);
-    expect(sel.servers).toEqual([]); // cross-cleared again
-
-    // toggling the same value off removes it
-    sel = togglePicker(sel, 'sites', 'S2');
-    expect(sel.sites).toEqual([]);
-    expect(sel.servers).toEqual([]);
+    expect(sel.servers).toEqual(['A']);
   });
 
   test('commands facet toggles without touching sites/servers', () => {
@@ -117,17 +119,15 @@ describe('emptySelection / togglePicker', () => {
     expect(sel.commands).toEqual(['a']);
   });
 
-  test('invariant holds under a mixed toggle sequence', () => {
+  test('facets accumulate independently under a mixed toggle sequence (R4-b-2)', () => {
     let sel = emptySelection();
     const seq = [['sites', 'S1'], ['servers', 'A'], ['sites', 'S2'], ['commands', 'x'], ['servers', 'B'], ['sites', 'S3']];
     for (const [facet, value] of seq) {
       sel = togglePicker(sel, facet, value);
-      if (sel.sites.length > 0) expect(sel.servers.length).toBe(0);
-      if (sel.servers.length > 0) expect(sel.sites.length).toBe(0);
     }
-    // last toggle was a site → servers cross-cleared again
-    expect(sel.sites).toEqual(['S3']);
-    expect(sel.servers).toEqual([]);
+    // Sites and servers coexist — no mutual clearing (containment is enforced in planSelection)
+    expect(sel.sites).toEqual(['S1', 'S2', 'S3']);
+    expect(sel.servers).toEqual(['A', 'B']);
     expect(sel.commands).toEqual(['x']);
   });
 });
@@ -171,11 +171,11 @@ describe('validateSelectionSyntax — every frozen code', () => {
     expect(res.details.requested.commands).toBe(51);
   });
 
-  test('mutually_exclusive when both sites and servers are given', () => {
-    const res = validateSelectionSyntax({ sites: ['S1'], servers: ['A'] });
-    expect(res.ok).toBe(false);
-    expect(res.code).toBe('mutually_exclusive');
-    expect(res.details).toEqual({ sites: ['S1'], servers: ['A'] });
+  test('both sites and servers pass the syntax stage (R4-b-2: containment replaces mutual exclusion)', () => {
+    // No `mutually_exclusive` code anymore — a combined sites+servers selection is
+    // syntactically valid; containment is enforced later, in planSelection.
+    expect(validateSelectionSyntax({ sites: ['S1'], servers: ['A'] })).toEqual({ ok: true });
+    expect(validateSelectionSyntax({ sites: ['S1', 'S2'], servers: ['A', 'S3/B'] })).toEqual({ ok: true });
   });
 
   test('invalid_server_spec: multiple slashes, dangling slash, embedded comma', () => {
@@ -327,10 +327,97 @@ describe('planSelection — fail-closed codes', () => {
     expect(plan.details.commands).toEqual(['nope']);
   });
 
-  test('syntax codes pass through (mutually_exclusive / too_large)', () => {
-    expect(planSelection({ sites: ['S1'], servers: ['A'] }, CTX).code).toBe('mutually_exclusive');
+  test('syntax codes pass through (too_large)', () => {
     const big = { servers: Array.from({ length: SELECTION_LIMITS.maxServers + 1 }, (_, i) => `S1/A${i}`) };
     expect(planSelection(big, CTX).code).toBe('too_large');
+  });
+
+  test('stage priority: too_large beats command_conflict beats invalid_server_spec', () => {
+    const manySites = Array.from({ length: SELECTION_LIMITS.maxSites + 1 }, (_, i) => `S${i}`);
+    const res = validateSelectionSyntax({ commands: ['x'], commandName: 'y', sites: manySites });
+    expect(res.code).toBe('too_large');
+    const res2 = validateSelectionSyntax({ commands: ['x'], commandName: 'y', servers: ['a/b/c'] });
+    expect(res2.code).toBe('command_conflict');
+    expect(validateSelectionSyntax({ servers: ['a/b/c'] }).code).toBe('invalid_server_spec');
+  });
+});
+
+describe('planSelection — R4-b-2 containment (sites ∩ servers)', () => {
+  test('combined selection runs EXACTLY the selected servers (sites act as guard)', () => {
+    const plan = planSelection({ sites: ['S2'], servers: ['C', 'D'] }, CTX);
+    expect(plan.ok).toBe(true);
+    expect(plan.servers.map(s => [s.siteId, s.name])).toEqual([['S2', 'C'], ['S2', 'D']]);
+    expect(plan.commandsAreExplicit).toBe(false);
+    expect(plan.expected).toBe(6); // 2 servers × 3 commands
+  });
+
+  test('a contained qualified spec resolves and is kept', () => {
+    const plan = planSelection({ sites: ['S1'], servers: ['S1/A'] }, CTX);
+    expect(plan.ok).toBe(true);
+    expect(plan.servers).toHaveLength(1);
+    expect(plan.servers[0].siteId).toBe('S1');
+    expect(plan.servers[0].name).toBe('A');
+    expect(plan.expected).toBe(3);
+  });
+
+  test('sites_not_covering: exact frozen message + details for a bare spec off-site', () => {
+    const plan = planSelection({ sites: ['S1'], servers: ['C'] }, CTX);
+    expect(plan.ok).toBe(false);
+    expect(plan.code).toBe('sites_not_covering');
+    expect(plan.message).toBe(
+      "Server(s) not on a selected site: C — servers must be a subset of the selected sites' servers"
+    );
+    expect(plan.details).toEqual({ servers: ['C'], sites: ['S1'], covered: [] });
+    expect(plan.expected).toBe(0);
+  });
+
+  test('sites_not_covering: qualified spec on an unselected site is printed verbatim', () => {
+    const plan = planSelection({ sites: ['S1'], servers: ['S2/C'] }, CTX);
+    expect(plan.ok).toBe(false);
+    expect(plan.code).toBe('sites_not_covering');
+    expect(plan.message).toBe(
+      "Server(s) not on a selected site: S2/C — servers must be a subset of the selected sites' servers"
+    );
+    expect(plan.details).toEqual({ servers: ['S2/C'], sites: ['S1'], covered: [] });
+  });
+
+  test('sites_not_covering: mixed specs — offenders in selection order, covered pairs in resolution order', () => {
+    const plan = planSelection({ sites: ['S1', 'S2'], servers: ['B', 'S3/E', 'D'] }, CTX);
+    expect(plan.ok).toBe(false);
+    expect(plan.code).toBe('sites_not_covering');
+    expect(plan.message).toBe(
+      "Server(s) not on a selected site: S3/E — servers must be a subset of the selected sites' servers"
+    );
+    expect(plan.details).toEqual({
+      servers: ['S3/E'], // FROZEN R4-b-2: details.servers = OFFENDING specs only
+      sites: ['S1', 'S2'],
+      covered: [['S1', 'B'], ['S2', 'D']]
+    });
+  });
+
+  test('dupe-name precedence: ambiguous_server wins over sites_not_covering', () => {
+    // 'A' exists on both S1 and S3 → the ambiguity fires before containment
+    const plan = planSelection({ sites: ['S3'], servers: ['A'] }, CTX);
+    expect(plan.ok).toBe(false);
+    expect(plan.code).toBe('ambiguous_server');
+    expect(plan.details.sites).toEqual(['S1', 'S3']);
+  });
+
+  test('stage priority: unknown_site (sites facet) fires before spec resolution', () => {
+    const plan = planSelection({ sites: ['NOPE'], servers: ['C'] }, CTX);
+    expect(plan.ok).toBe(false);
+    expect(plan.code).toBe('unknown_site');
+    expect(plan.details.sites).toEqual(['NOPE']);
+  });
+
+  test('combined selectionQuery / selectionLabel fixtures', () => {
+    const sel = { commands: ['stats'], sites: ['S1'], servers: ['B'] };
+    expect(selectionQuery(sel)).toBe('?commands=stats&sites=S1&servers=B&format=json');
+    expect(selectionLabel(sel)).toBe('commands: stats · sites: S1 · servers: B');
+
+    const sel2 = { commands: [], sites: ['S1', 'S2'], servers: ['B', 'C'] };
+    expect(selectionQuery(sel2)).toBe('?sites=S1%2CS2&servers=B%2CC&format=json');
+    expect(selectionLabel(sel2)).toBe('sites: S1, S2 · servers: B, C');
   });
 });
 

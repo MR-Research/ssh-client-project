@@ -233,7 +233,8 @@ values when syncing from captured mocks.
 **Chart widget layout (Run Detail)**: the Results **table** card sits above
 the chart card, and the "Results by command" selector filters **both** panels
 — "All commands" (unpinned, live or stored) shows the full table plus a
-**summary donut** (Expected / Received / Succeeded / Failed quartet), while
+**summary donut** (Received / Succeeded / Failed) — Expected stays a KPI
+metric but is not a donut slice — while
 picking a command shows that command's table and its per-field chart.
 
 **`calendar`** renders a month-grid calendar instead of a plot: every
@@ -511,7 +512,7 @@ islands + Bootstrap 5.3 + ApexCharts + Leaflet) lives in `frontend/`:
   command-level fallback and no plot-type preview chips. `hidden` fields are
   excluded from the field picker/pinned columns; `grouping_var` +
   `grouping_agg` fields plot as grouped barplots; with no command pinned the
-  chart panel shows a summary quartet donut instead. `duration` fields are
+  chart panel shows a summary donut instead. `duration` fields are
   elapsed **seconds** and plot as per-server bars with a
   seconds/minutes/hours/days/years axis summarizer — see the
   rendering contract in `docs/IMPLEMENTATION_PLAN.md`
