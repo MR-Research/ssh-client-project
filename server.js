@@ -1243,12 +1243,52 @@ app.get('/auth/status', (req, res) => {
 //        revocation: 200 {success, token, sharePath:'/runs#/<token>'} | 404
 // DELETE /results/:id/share?format=json → revoke: 200 {success:true} | 404
 // GET    /results/:id/share?format=json → 200 {success, token|null, revoked}
-app.post('/results/:id/share', (req, res) => {
+// R7-a: route-scoped JSON body parser — the repo policy is NO global body
+// parser (see line ~557); the share pick is a tiny { defaultChart } object.
+app.post('/results/:id/share', express.json({ limit: '32kb' }), (req, res) => {
   if (!requireJsonFormat(req, res)) return;
   const run = results.loadRun(req.params.id);
   if (!run) return res.status(404).json({ success: false, message: 'Run not found' });
+  // R7-a: optional { defaultChart: {command, field} | null } — the plot the
+  // PUBLIC viewer lands on (null/absent → the general pie / summary donut).
+  const hasDC = req.body && typeof req.body === 'object' && 'defaultChart' in req.body;
+  let dc;
+  try { dc = shareLib.normalizeDefaultChart(hasDC ? req.body.defaultChart : undefined); } catch (e) {
+    return res.status(400).json({ success: false, reason: 'invalid_default_chart', message: e.message });
+  }
+  // Existence validation against the RUN's recorded rows (the same key space
+  // the viewer's chart field selector offers): command must appear in the
+  // run; field must be a scalar key of that command's json_response (array
+  // envelopes expand per element; summarizer `_items` arrays too).
+  if (dc) {
+    const fieldsByCommand = new Map();
+    for (const row of (run.results || [])) {
+      const cmd = row && row.commandName;
+      if (!cmd) continue;
+      if (!fieldsByCommand.has(cmd)) fieldsByCommand.set(cmd, new Set());
+      const set = fieldsByCommand.get(cmd);
+      const addObj = o => {
+        if (!o || typeof o !== 'object' || Array.isArray(o)) return;
+        for (const k of Object.keys(o)) {
+          if (k !== '_items' && (o[k] === null || typeof o[k] !== 'object')) set.add(k);
+        }
+      };
+      const jr = row.json_response;
+      if (Array.isArray(jr)) jr.forEach(addObj);
+      else if (jr && typeof jr === 'object') {
+        addObj(jr);
+        if (Array.isArray(jr._items)) jr._items.forEach(addObj);
+      }
+    }
+    if (!fieldsByCommand.has(dc.command)) {
+      return res.status(400).json({ success: false, reason: 'invalid_default_chart', message: `defaultChart.command '${dc.command}' is not a command recorded in this run` });
+    }
+    if (!fieldsByCommand.get(dc.command).has(dc.field)) {
+      return res.status(400).json({ success: false, reason: 'invalid_default_chart', message: `defaultChart.field '${dc.field}' is not a field of '${dc.command}' in this run` });
+    }
+  }
   let token;
-  try { token = shareLib.create(req.params.id); } catch (e) {
+  try { token = shareLib.create(req.params.id, hasDC ? dc : undefined); } catch (e) {
     return res.status(400).json({ success: false, message: e.message });
   }
   res.json({ success: true, token, sharePath: `/runs#${token}` });
@@ -1267,7 +1307,7 @@ app.get('/results/:id/share', (req, res) => {
   const run = results.loadRun(req.params.id);
   if (!run) return res.status(404).json({ success: false, message: 'Run not found' });
   const found = shareLib.lookup(req.params.id);
-  res.json({ success: true, token: found.token, revoked: found.revoked });
+  res.json({ success: true, token: found.token, revoked: found.revoked, defaultChart: found.defaultChart ?? null });
 });
 
 // ── R4-c: public share view (NO auth — the token IS the access) ──────────
@@ -1280,16 +1320,18 @@ app.get('/results/:id/share', (req, res) => {
 // The token rides in the URL hash on the frontend (/runs#/<token>), so it
 // never appears in the request path or access logs.
 app.get('/public/results/:token', (req, res) => {
-  const runId = shareLib.get(req.params.token);
-  if (!runId) return res.status(404).json({ success: false, message: 'Run not found or share link revoked' });
-  const run = results.loadRun(runId);
+  const entry = shareLib.getEntry(req.params.token);
+  if (!entry) return res.status(404).json({ success: false, message: 'Run not found or share link revoked' });
+  const run = results.loadRun(entry.runId);
   if (!run) return res.status(404).json({ success: false, message: 'Run not found or share link revoked' });
   const commandsPresent = [...new Set(run.results.map(r => r && r.commandName).filter(c => typeof c === 'string' && c !== ''))];
   const commandCharts = schemaLib.buildSchemas(
     commandsConfig,
     commandsPresent.length > 0 ? commandsPresent : scriptLib.listCommandNames(command_list)
   );
-  res.json({ success: true, manifest: run.manifest, results: run.results, commandCharts });
+  // R7-a: the sharer's default-plot pick rides the payload (null → the
+  // viewer lands on the general pie / summary donut, as before).
+  res.json({ success: true, manifest: run.manifest, results: run.results, commandCharts, defaultChart: entry.defaultChart ?? null });
 });
 
 // Start server only when run directly (testable: require('./server') gets app without starting)

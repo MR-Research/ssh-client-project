@@ -18,20 +18,39 @@
 // hits server access logs). navigator.clipboard with a
 // document.execCommand('copy') fallback; success flashes an inline
 // "Link copied ✓" badge (CSS opacity transition — no alert()).
+//
+// R7-a — DEFAULT-PLOT SELECTOR (optional): pass `chartOptions` (array of
+// { command, field, label }) and the button gains a "Default view" select:
+// the FIRST option is always the GENERAL PIE (summary donut — the historical
+// default), the rest are the run's (command · field) charts. The pick rides
+// the share POST as { defaultChart } and is validated/persisted server-side
+// (lib/share.js); public viewers land on that field's chart. With a live
+// token, changing the pick UPDATES the token in place (the link never
+// changes); without one it is kept for the next mint. Callers without
+// chartOptions (run-list rows) render exactly the old UI.
 import { useEffect, useRef, useState } from 'react';
 
 const COPIED_FLASH_MS = 1800;
 const CONFIRM_ARM_MS = 3000;
 
-export default function ShareButton({ runId, variant = 'sm' }) {
+const dcKey = dc => (dc ? `${dc.command}\u0000${dc.field}` : '');
+
+export default function ShareButton({ runId, variant = 'sm', chartOptions = null }) {
   const sm = variant === 'sm' ? ' btn-sm' : '';
   const [share, setShare] = useState(null); // { token, revoked } once the GET lands
   const [known, setKnown] = useState(false); // GET answered at all (200)
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  // R7-a: the default-plot pick (null → general pie). Seeded from the GET
+  // (server-persisted pick) when this instance renders the selector.
+  const [def, setDef] = useState(null);
+  const [serverPick, setServerPick] = useState(null); // raw GET defaultChart
+  const [savedFlash, setSavedFlash] = useState(false);
   const copyTimer = useRef(null);
   const confirmTimer = useRef(null);
+  const savedTimer = useRef(null);
+  const hasSelector = Array.isArray(chartOptions) && chartOptions.length > 0;
 
   useEffect(() => {
     let alive = true;
@@ -41,6 +60,7 @@ export default function ShareButton({ runId, variant = 'sm' }) {
     setCopied(false);
     setConfirming(false);
     if (!runId) return undefined;
+    setServerPick(null);
     fetch(`/api/results/${encodeURIComponent(runId)}/share?format=json`, { credentials: 'same-origin' })
       .then(r => r.json().catch(() => null).then(j => ({ status: r.status, j })))
       .then(({ status, j }) => {
@@ -48,15 +68,26 @@ export default function ShareButton({ runId, variant = 'sm' }) {
         if (status !== 200 || !j || j.success === false) return; // hide (401/404/503)
         setKnown(true);
         setShare({ token: j.token || null, revoked: !!j.revoked });
+        setServerPick(j.defaultChart && typeof j.defaultChart === 'object' ? j.defaultChart : null);
       })
       .catch(() => { /* network failure → render nothing */ });
     return () => { alive = false; };
   }, [runId]);
 
+  // R7-a: adopt the server-persisted pick as soon as BOTH it and a matching
+  // option list exist (chartOptions may load after the GET resolved).
+  useEffect(() => {
+    if (!hasSelector || !serverPick) return;
+    if (chartOptions.some(o => o.command === serverPick.command && o.field === serverPick.field)) {
+      setDef(serverPick);
+    }
+  }, [hasSelector, serverPick, chartOptions]);
+
   // Clear transient timers on unmount.
   useEffect(() => () => {
     if (copyTimer.current) clearTimeout(copyTimer.current);
     if (confirmTimer.current) clearTimeout(confirmTimer.current);
+    if (savedTimer.current) clearTimeout(savedTimer.current);
   }, []);
 
   // Two-step revoke: first click arms the confirm state (3 s auto-disarm).
@@ -113,12 +144,44 @@ export default function ShareButton({ runId, variant = 'sm' }) {
     }
   };
 
+  // R7-a: pick changed — with a live token, persist IMMEDIATELY (same token,
+  // in-place update); without one, the pick simply rides the next mint.
+  const onPickChange = async (value) => {
+    const next = value ? (chartOptions.find(o => dcKey(o) === value) || null) : null;
+    setDef(next);
+    if (!(share && share.token && !share.revoked)) return; // nothing live to update
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/results/${encodeURIComponent(runId)}/share?format=json`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ defaultChart: next })
+      });
+      const j = await res.json().catch(() => null);
+      if (!res.ok || !j || j.success === false) throw new Error((j && j.message) || `HTTP ${res.status}`);
+      setSavedFlash(true);
+      if (savedTimer.current) clearTimeout(savedTimer.current);
+      savedTimer.current = setTimeout(() => setSavedFlash(false), COPIED_FLASH_MS);
+    } catch (e) {
+      /* update failed — the local pick stays; a later Share/mint persists it */
+    } finally {
+      setBusy(false);
+    }
+  };
+
   // No live token → one action: mint (POST is idempotent; re-mints after a
-  // revocation) and copy the resulting link.
+  // revocation) and copy the resulting link. The R7-a pick rides the body
+  // ({ defaultChart: null } = the general pie — explicit, so an old pick can
+  // never resurrect).
   const ensureAndCopy = async () => {
     setBusy(true);
     try {
-      const res = await fetch(`/api/results/${encodeURIComponent(runId)}/share?format=json`, { method: 'POST', credentials: 'same-origin' });
+      const res = await fetch(`/api/results/${encodeURIComponent(runId)}/share?format=json`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        ...(hasSelector ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ defaultChart: def }) } : {})
+      });
       const j = await res.json().catch(() => null);
       if (!res.ok || !j || j.success === false || !j.token) throw new Error((j && j.message) || `HTTP ${res.status}`);
       setShare({ token: j.token, revoked: false });
@@ -140,6 +203,31 @@ export default function ShareButton({ runId, variant = 'sm' }) {
       className="d-inline-flex align-items-center gap-1"
       onClick={e => e.stopPropagation()} // row click (View) must not fire
     >
+      {hasSelector && (
+        <label className="d-inline-flex align-items-center gap-1 small" style={{ color: '#6c757d' }}>
+          default view
+          <select
+            className="form-select form-select-sm"
+            style={{ width: 'auto', maxWidth: 260 }}
+            value={dcKey(def)}
+            disabled={busy}
+            onChange={e => onPickChange(e.target.value)}
+            aria-label="Default chart shown when this share link is opened"
+            title="Which chart public viewers land on — the general pie is the default"
+            data-testid="share-default-chart"
+          >
+            <option value="">General pie chart (default)</option>
+            {chartOptions.map(o => <option key={dcKey(o)} value={dcKey(o)}>{o.label}</option>)}
+          </select>
+        </label>
+      )}
+      <span
+        aria-hidden={!savedFlash}
+        className="small"
+        style={{ color: '#146c43', opacity: savedFlash ? 1 : 0, transition: `opacity ${COPIED_FLASH_MS / 2}ms ease`, whiteSpace: 'nowrap' }}
+      >
+        Default saved ✓
+      </span>
       {share.token && !share.revoked ? (
         <>
           <button type="button" className={`btn btn-outline-primary${sm}`} disabled={busy}

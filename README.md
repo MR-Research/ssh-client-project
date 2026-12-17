@@ -600,14 +600,20 @@ then restart. There is no `AUTH_DISABLED` escape hatch in v1.
 - `GET /auth/status?format=json` → `{success, authenticated, user|null}`
 - `POST /results/:id/share?format=json` → `200 {success, token,
   sharePath:"/runs#/<token>"}` — idempotent (same live token twice; a revoked
-  one is re-minted) · `404` unknown run id
+  one is re-minted) · optional body `{defaultChart:{command,field}|null}`
+  (R7-a: the chart public viewers land on — validated against the run's
+  recorded rows; `400 {success:false, reason:"invalid_default_chart"}` on a
+  mismatch; re-POSTing with a live token updates the pick IN PLACE, the link
+  never changes) · `404` unknown run id
 - `DELETE /results/:id/share?format=json` → `200 {success:true}` (revokes)
-- `GET /results/:id/share?format=json` → `200 {success, token|null, revoked}`
+- `GET /results/:id/share?format=json` → `200 {success, token|null, revoked,
+  defaultChart}`
 - `GET /public/results/:token` → **no auth**: `200 {success, manifest,
-  results, commandCharts}` (`commandCharts` resolved server-side from the
-  commands present in the run, so the public view renders tables +
-  charts/calendars with full parity to the authenticated view) · `404`
-  `"Run not found or share link revoked"`
+  results, commandCharts, defaultChart}` (`commandCharts` resolved
+  server-side from the commands present in the run, so the public view
+  renders tables + charts/calendars with full parity to the authenticated
+  view; `defaultChart` — or `null` for the general summary pie — decides the
+  viewer's initial chart) · `404` `"Run not found or share link revoked"`
 
 ### Share link semantics
 
