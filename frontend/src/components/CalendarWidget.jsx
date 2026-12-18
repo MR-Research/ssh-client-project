@@ -26,6 +26,7 @@
 //   future entries → primary blue · today → warning ring · past → danger.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { downloadIcs } from '../lib/ics';
+import { foldNameKey } from '../lib/calendar-names.js';
 import CalendarListView from './CalendarListView.jsx';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -104,10 +105,21 @@ export default function CalendarWidget({ rows = [], field = '', height = 300, di
     [events]
   );
   // Name options follow the site facet: choosing a site restricts the names
-  // to that site; "All sites" offers every distinct label.
+  // to that site; "All sites" offers every distinct label. ACCENT GROUPING
+  // (R6): spellings that match exactly except for accents ("José Silva" vs
+  // "Jose Silva") collapse to ONE option — the first-seen raw spelling is
+  // the representative; filtering matches every accent variant (below).
   const nameOptions = useMemo(() => {
     const pool = siteSel ? events.filter(e => e.site === siteSel) : events;
-    return [...new Set(pool.map(e => e.label).filter(Boolean))].sort();
+    const byKey = new Map();
+    for (const e of pool) {
+      if (!e.label) continue;
+      const k = foldNameKey(e.label);
+      if (k && !byKey.has(k)) byKey.set(k, e.label);
+    }
+    return [...byKey.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([, label]) => label);
   }, [events, siteSel]);
 
   // Site change drops the name pick when it no longer exists under it
@@ -118,9 +130,15 @@ export default function CalendarWidget({ rows = [], field = '', height = 300, di
   }, [nameOptions.join('\u0000')]);
 
   // The applied view filter — non-matching events disappear from grid + list.
+  // Name comparison is ACCENT-FOLDED: picking "Jose …" also shows every
+  // spelling of that name that differs only by diacritics (R6 grouping).
   const effName = nameSel && nameOptions.includes(nameSel) ? nameSel : '';
   const filtered = useMemo(
-    () => events.filter(ev => (!siteSel || ev.site === siteSel) && (!effName || ev.label === effName)),
+    () => events.filter(ev => {
+      if (siteSel && ev.site !== siteSel) return false;
+      if (effName && foldNameKey(ev.label) !== foldNameKey(effName)) return false;
+      return true;
+    }),
     [events, siteSel, effName]
   );
 
@@ -264,7 +282,7 @@ export default function CalendarWidget({ rows = [], field = '', height = 300, di
           </div>
 
           {/* Weekday header */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 2 }}>
             {WEEKDAYS.map(w => (
               <div key={w} className="small text-center fw-bold pb-1" style={{ color: '#6c757d', fontSize: 10, textTransform: 'uppercase', letterSpacing: 0.4 }}>
                 {w}
@@ -274,7 +292,7 @@ export default function CalendarWidget({ rows = [], field = '', height = 300, di
 
           {/* Day grid — CSS grid keeps chip flow simple; calendar is naturally
               taller than a fixed chart, so height flows around `height` as a min. */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2, minHeight: bodyH }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 2, minHeight: bodyH }}>
             {cells.map(({ d, inMonth, key }) => {
               const isToday = dayKey(d) === dayKey(new Date());
               const dayEvents = byDay.get(key) || [];

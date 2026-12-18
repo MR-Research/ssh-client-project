@@ -387,7 +387,7 @@ describe('R4-c (g): share lifecycle (idempotent mint, public view, revoke)', () 
     // GET view: live token, not revoked.
     const view = await request(`/results/${runId}/share?format=json`, { headers: { Cookie: cookie } });
     expect(view.status).toBe(200);
-    expect(view.json()).toEqual({ success: true, token, revoked: false });
+    expect(view.json()).toEqual({ success: true, token, revoked: false, defaultChart: null }); // R7-a: defaultChart rides the view
 
     // Unknown run id → 404.
     const ghost = await request('/results/1970-01-01T00-00-00-000Z-aaaa/share?format=json', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie }, body: '{}' });
@@ -427,7 +427,7 @@ describe('R4-c (g): share lifecycle (idempotent mint, public view, revoke)', () 
     expect(pubAfter.json().message).toBe('Run not found or share link revoked');
 
     const viewAfter = await request(`/results/${runId}/share?format=json`, { headers: { Cookie: cookie } });
-    expect(viewAfter.json()).toEqual({ success: true, token, revoked: true });
+    expect(viewAfter.json()).toEqual({ success: true, token, revoked: true, defaultChart: null }); // R7-a key
 
     // Re-share after revocation mints a FRESH token (old one stays dead).
     const remint = await request(`/results/${runId}/share?format=json`, { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie }, body: '{}' });
@@ -650,7 +650,7 @@ describe('R4-c (i) units: loader rejection, add-user round-trip, token/cookie bu
     const t2 = share.create(runId); // re-mint after revocation
     expect(t2).not.toBe(t1);
     expect(share.get(t2)).toBe(runId);
-    expect(share.lookup(runId)).toEqual({ token: t2, revoked: false }); // newest entry wins
+    expect(share.lookup(runId)).toEqual({ token: t2, revoked: false, defaultChart: null }); // newest entry wins (R7-a: defaultChart included)
 
     // Sweep drops entries whose run dir vanished: next create prunes the
     // stale entries (revoked t1 AND live t2) and mints a fresh token.
@@ -661,4 +661,139 @@ describe('R4-c (i) units: loader rejection, add-user round-trip, token/cookie bu
     const store = JSON.parse(fs.readFileSync(share.SHARE_FILE, 'utf8'));
     expect(Object.keys(store)).toEqual([t3]);
   }, 20000);
+});
+
+// ── R7-a: share default-chart pick ────────────────────────────────────────
+// POST /results/:id/share accepts { defaultChart: {command, field} | null }
+// (the plot the PUBLIC viewer lands on; absent/null → the general pie). The
+// pick validates against the run's recorded rows, rides the token store, and
+// is served through GET /results/:id/share + /public/results/:token. A live
+// token is UPDATED IN PLACE — the link never changes underneath a recipient.
+describe('R7-a: share default-chart pick', () => {
+  let httpServer, request, teardown;
+  const dir = makeTmpDir('share-dc');
+  const usersFile = path.join(dir, 'users.json');
+  const resultsDir = path.join(dir, 'results');
+  let cookie;
+  let runId;
+
+  beforeAll(async () => {
+    const adder = require('../scripts/add-user');
+    adder.upsertUser(usersFile, { username: 'carol', displayName: 'Carol Chooser', role: 'user', password: 'dc-secret-9' });
+    const ctx = await startApp({
+      PORT: '0',
+      MOCK_MODE: '1',
+      MOCK_LATENCY_MS: '0',
+      USERS_FILE: usersFile,
+      AUTH_SECRET: SECRET,
+      RESULTS_DIR: resultsDir
+    }, { writeServersFixture: LOOPBACK_TOPOLOGY });
+    httpServer = ctx.httpServer;
+    request = makeReq(ctx.baseUrl);
+    teardown = ctx.teardown;
+
+    const login = await request('/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'carol', password: 'dc-secret-9' })
+    });
+    expect(login.status).toBe(200);
+    cookie = `ssh_ops_session=${(Array.isArray(login.headers['set-cookie']) ? login.headers['set-cookie'][0] : login.headers['set-cookie']).split(';')[0].split('=').slice(1).join('=')}`;
+
+    const run = await request('/run?format=json&commands=get_server_stats', { headers: { Cookie: cookie } });
+    expect(run.status).toBe(200);
+    await new Promise(r => setTimeout(r, 200));
+    const list = await request('/results?format=json', { headers: { Cookie: cookie } });
+    expect(list.json().runs.length).toBe(1);
+    runId = list.json().runs[0].id;
+  });
+
+  afterAll(async () => {
+    await teardown();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const post = (body, token) => request(`/results/${runId}/share?format=json`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) })
+  });
+
+  test('valid pick persists: GET view + public payload carry defaultChart; token round-trips', async () => {
+    const dc = { command: 'get_server_stats', field: 'CPU Usage (%)' };
+    const first = await post({ defaultChart: dc });
+    expect(first.status).toBe(200);
+    const { token } = first.json();
+    expect(token).toMatch(/^[a-f0-9]{32}$/);
+
+    const view = await request(`/results/${runId}/share?format=json`, { headers: { Cookie: cookie } });
+    expect(view.status).toBe(200);
+    expect(view.json().defaultChart).toEqual(dc);
+
+    const pub = await request(`/public/results/${token}`);
+    expect(pub.status).toBe(200);
+    expect(pub.json().defaultChart).toEqual(dc); // viewer lands on this field's chart
+  });
+
+  test('re-POST with a DIFFERENT field updates the SAME live token in place', async () => {
+    const before = (await post({})).json().token; // no defaultChart key → keep existing
+    expect(before).toMatch(/^[a-f0-9]{32}$/);
+    const second = await post({ defaultChart: { command: 'get_server_stats', field: 'RAM Total (GB)' } });
+    expect(second.status).toBe(200);
+    expect(second.json().token).toBe(before); // link unchanged for recipients
+    const pub = await request(`/public/results/${before}`);
+    expect(pub.json().defaultChart).toEqual({ command: 'get_server_stats', field: 'RAM Total (GB)' });
+  });
+
+  test('POST without the key KEEPS the pick; explicit null resets to the general pie', async () => {
+    await post({ defaultChart: { command: 'get_server_stats', field: 'RAM Used (GB)' } });
+    const kept = await post({}); // older UI shape — must NOT clear
+    const viewKept = await request(`/results/${runId}/share?format=json`, { headers: { Cookie: cookie } });
+    expect(viewKept.json().defaultChart).toEqual({ command: 'get_server_stats', field: 'RAM Used (GB)' });
+
+    const nullified = await post({ defaultChart: null });
+    expect(nullified.status).toBe(200);
+    const viewNull = await request(`/results/${runId}/share?format=json`, { headers: { Cookie: cookie } });
+    expect(viewNull.json().defaultChart).toBeNull();
+    expect(nullified.json().token).toMatch(/^[a-f0-9]{32}$/); // same live token
+  });
+
+  test('invalid picks fail closed: 400 invalid_default_chart (unknown command / field / shape)', async () => {
+    const badCommand = await post({ defaultChart: { command: 'no_such_cmd', field: 'CPU Usage (%)' } });
+    expect(badCommand.status).toBe(400);
+    expect(badCommand.json()).toMatchObject({ success: false, reason: 'invalid_default_chart' });
+
+    const badField = await post({ defaultChart: { command: 'get_server_stats', field: 'no_such_field' } });
+    expect(badField.status).toBe(400);
+    expect(badField.json()).toMatchObject({ success: false, reason: 'invalid_default_chart' });
+
+    const badShape = await post({ defaultChart: ['get_server_stats'] });
+    expect(badShape.status).toBe(400);
+    expect(badShape.json()).toMatchObject({ success: false, reason: 'invalid_default_chart' });
+
+    const emptyField = await post({ defaultChart: { command: 'get_server_stats', field: '' } });
+    expect(emptyField.status).toBe(400);
+    expect(emptyField.json()).toMatchObject({ success: false, reason: 'invalid_default_chart' });
+
+    // the pick from the previous test survived all of these (fail-closed)
+    const view = await request(`/results/${runId}/share?format=json`, { headers: { Cookie: cookie } });
+    expect(view.json().defaultChart).toBeNull(); // ...the last VALID state (null reset)
+  });
+
+  test('lib unit: normalizeDefaultChart semantics (undefined/null passthrough, strict shapes)', () => {
+    const saved = snapshotEnv();
+    for (const k of Object.keys(process.env)) delete process.env[k];
+    Object.assign(process.env, { RESULTS_DIR: resultsDir });
+    jest.resetModules();
+    const share = require('../lib/share');
+    expect(share.normalizeDefaultChart(undefined)).toBeUndefined();
+    expect(share.normalizeDefaultChart(null)).toBeNull();
+    expect(share.normalizeDefaultChart({ command: 'c', field: 'f' })).toEqual({ command: 'c', field: 'f' });
+    expect(() => share.normalizeDefaultChart('c')).toThrow();
+    expect(() => share.normalizeDefaultChart({ command: '', field: 'f' })).toThrow();
+    expect(() => share.normalizeDefaultChart({ command: 'c'.repeat(201), field: 'f' })).toThrow();
+    expect(() => share.normalizeDefaultChart({ command: 'c', field: 'f\u0000' })).toThrow();
+    restoreEnv(saved);
+    jest.resetModules();
+  });
 });

@@ -33,9 +33,10 @@
 //               finishedAt };
 //   dashboard — true on the main dashboard: event-following mode above;
 //   fallback  — site-coords fallback for the WorldMap thumbnail.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { discover, getPublicRun, getRun, listRuns } from '../lib/api';
 import { coerceResult, fieldsFor } from '../lib/schema';
+import { chartableFieldsOf } from './ChartHost.jsx';
 import { summarizeRows, formatUptime, formatDurationSeconds, envelopeRows, filterRowsByCommand } from '../lib/metrics';
 import { summaryQuartet } from '../lib/chart-summary';
 import { useRunHash, parseShareToken } from '../lib/use-hash-route';
@@ -60,6 +61,9 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
   const [run, setRun] = useState(null);
   const [error, setError] = useState(null);
   const [pinnedCmd, setPinnedCmd] = useState('');
+  // R7-a: share-viewer default field (seeded from the public payload's
+  // defaultChart; '' otherwise → ChartHost falls back to its first field).
+  const [shareDefaultField, setShareDefaultField] = useState(null);
 
   // Dashboard (live) mode state — in-page only, never touches the hash.
   const [live, setLive] = useState(null);
@@ -132,6 +136,20 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
       }
     };
   }, [storedTarget, shareToken, isShare]);
+
+  // R7-a: PUBLIC viewers land on the sharer's default plot when the payload
+  // carries one AND it names a command actually recorded in the run (the
+  // server validated it at mint time; this is the render-side guard). The
+  // field itself is seeded into ChartHost via initialField below.
+  useEffect(() => {
+    if (!isShare || !run || !run.defaultChart) return;
+    const dc = run.defaultChart;
+    const cmds = new Set((run.results || []).map(r => r && r.commandName).filter(Boolean));
+    if (cmds.has(dc.command)) {
+      setPinnedCmd(dc.command);
+      setShareDefaultField(dc.field);
+    }
+  }, [isShare, run]);
 
   // Dashboard mode: follow the RunConsole island.
   useEffect(() => {
@@ -243,6 +261,33 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
   // options for the "Results by command" selector (from UNFILTERED rows:
   // pinning must not remove the other options — R4 item 8).
   const presentCommands = [...new Set(rows.map(r => r.command).filter(Boolean))];
+
+  // R7-a: (command · field) options for the ShareButton default-plot
+  // selector — the SAME key space ChartHost offers (expanded rows: r.command
+  // × metric keys), deduped per command and label-sorted. null → the
+  // selector stays hidden (run-list rows keep the old one-button UI).
+  // NOTE: plain computation, NOT useMemo — this sits AFTER the conditional
+  // early returns above, where hooks would violate hook order (React #310).
+  const shareChartOptions = (() => {
+    if (!rows.length) return null;
+    const byCmd = new Map();
+    for (const r of rows) {
+      const cmd = r.command;
+      if (!cmd) continue;
+      if (!byCmd.has(cmd)) byCmd.set(cmd, []);
+      byCmd.get(cmd).push(r);
+    }
+    const opts = [];
+    for (const [cmd, cmdRows] of byCmd) {
+      // EXACT viewer rule: chartableFieldsOf (schema-declared set minus
+      // `hidden`, else auto-detected numeric metrics) — a pick must always
+      // name a field the public field <select> actually offers.
+      for (const f of chartableFieldsOf(cmdRows, fieldsFor(cc, cmd))) {
+        opts.push({ command: cmd, field: f, label: `${cmd} · ${f}` });
+      }
+    }
+    return opts.length ? opts : null;
+  })();
   // R4 item 8: the pinned command filters the table's rows (the component
   // filters too, belt-and-braces — filterRowsByCommand is idempotent).
   const tableRows = filterRowsByCommand(rows, pinnedCmd);
@@ -332,7 +377,7 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
         {/* R4-c: stored mode only — the share action beside the meta line.
             (ShareButton renders nothing on 401/404/503; open-legacy mode
             answers 200 without a cookie, so it works in both auth states.) */}
-        {!isLive && !isShare && storedTarget && <ShareButton runId={storedTarget} variant="sm" />}
+        {!isLive && !isShare && storedTarget && <ShareButton runId={storedTarget} variant="sm" chartOptions={shareChartOptions} />}
       </div>
 
       <div className="px-3 pb-3">
@@ -426,12 +471,14 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
               </div>
               <div className="px-3 pb-3">
                 <ChartHost
+                  key={isShare ? `share-field:${shareDefaultField || ''}` : undefined}
                   rows={chartRows}
                   commandName={activeCmd}
                   commandCharts={cc}
                   height={300}
                   mode={chartMode}
                   summary={summary}
+                  initialField={isShare ? (shareDefaultField || '') : ''}
                 />
               </div>
             </div>

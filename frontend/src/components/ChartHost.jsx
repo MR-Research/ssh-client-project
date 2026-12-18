@@ -136,7 +136,7 @@ const TYPE_META = {
 /** Chartable fields: the schema-declared chartable set MINUS R4-a `hidden`
  *  fields (declaration order); else auto-detected numeric metrics for
  *  commands without a fields map (auto-detect branch unchanged). */
-function chartableFieldsOf(rows, fields) {
+export function chartableFieldsOf(rows, fields) {
   const declared = Object.keys(fields).filter(k => !fieldHidden(fields, k) && TYPE_META[fieldType(fields, k)]);
   if (declared.length) return declared;
   const keys = new Set();
@@ -147,7 +147,8 @@ function chartableFieldsOf(rows, fields) {
 export default function ChartHost({
   rows = [], commandName = '', commandCharts = {},
   height = 280, disabled = false, discoveryError = null,
-  mode = 'field', summary = null
+  mode = 'field', summary = null,
+  initialField = '' // R7-a: share-view default plot seed (validated below)
 }) {
   // R4-a: no command-level chart_type remains — the per-field resolved type
   // (field.chart_type ?? 'barplot') IS the plot type.
@@ -164,11 +165,20 @@ export default function ChartHost({
   // Command changes → reset the unit pick (per-field resolution is stateless).
   useEffect(() => { setDurUnit('auto'); }, [commandName]);
   // Never leave an empty-looking select: keep the selection if still valid,
-  // otherwise default to the FIRST chartable field. (No data → disabled
-  // "— no fields yet —" placeholder is rendered instead.)
+  // otherwise honour the R7-a share seed (initialField — only when it names
+  // a chartable field), otherwise default to the FIRST chartable field.
+  // (No data → disabled "— no fields yet —" placeholder is rendered instead.)
   useEffect(() => {
-    setField(prev => (prev && fieldOptions.includes(prev) ? prev : (fieldOptions[0] || '')));
-  }, [fieldOptions.join('\u0000'), commandName]);
+    setField(prev => {
+      // R7-a: the share seed WINS over a stale `prev` when valid — child
+      // effects run before the parent's share-pin effect, so on first
+      // commit prev may already hold the fieldOptions[0] fallback. Share
+      // payloads are static, so this cannot fight a user pick.
+      if (initialField && fieldOptions.includes(initialField)) return initialField;
+      if (prev && fieldOptions.includes(prev)) return prev;
+      return fieldOptions[0] || '';
+    });
+  }, [fieldOptions.join('\u0000'), commandName, initialField]);
 
   const selType = fieldType(fields, field);
   const selEnum = fieldEnum(fields, field, enums);
