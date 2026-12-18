@@ -4,8 +4,8 @@
 //   • STORED runs — the pre-existing /runs hash-routed view (useRunHash,
 //     `GET /api/results/:id`): breadcrumb + mono run id + status badge,
 //     compact KPI card row (manifest counters + summarizeRows averages),
-//     Results Chart card (ChartHost) FIRST, Results Table card SECOND
-//     (R6-7 layout; previously table above chart);
+//     Sites-in-Run card FIRST (R6: moved above the chart), then the Results
+//     Chart card (ChartHost), then the Results Table card SECOND (R6-7);
 //     the "Results by command" selector filters BOTH panels — pinned mode
 //     shows one command's table + that command's per-field chart, unpinned
 //     mode ("All commands") shows the full table + the summary quartet
@@ -369,11 +369,12 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
             removed; the span is dropped entirely when it would end up empty.
             Live + share metas survive (share's trailing permission tag
             stripped). */}
-        {(isLive || isShare) && (
+        {/* R6: the share-view meta ('public share view — token in the URL
+            hash…') is removed — the card title carries identity. The live
+            meta stays (it distinguishes progressive snapshots). */}
+        {isLive && (
           <span className="dash-card-meta">
-            {isLive
-              ? 'live stream — progressive snapshots from the run console'
-              : 'public share view — token in the URL hash, no sign-in · GET /api/public/results/:token'}
+            live stream — progressive snapshots from the console
           </span>
         )}
         {/* R4-c: stored mode only — the share action beside the meta line.
@@ -421,6 +422,32 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
                 </div>
               ))}
             </div>
+
+            {/* Map thumbnail of the included sites. Share (public) mode keeps
+                the card but renders the site list instead of the Leaflet
+                map: the map would fire discovery (401 for an anonymous
+                viewer — console noise) and external tile requests; the
+                names ARE the card's data. Table/chart/calendar parity is
+                unaffected (decision 10). */}
+            {siteNames.length > 0 && (
+              <div className="dash-card mb-3">
+                <div className="dash-card-head">
+                  <span className="dash-card-title">Sites in Run</span>
+                  {/* R6-4: the chip/legend strip listing every site/OS value
+                      is removed; the widget keeps its title + real content
+                      (map / chips) below. */}
+                </div>
+                <div className="px-3 pb-3">
+                  {isShare ? (
+                    <div className="d-flex flex-wrap gap-2">
+                      {siteNames.map(s => <span key={s} className="chip">{s}</span>)}
+                    </div>
+                  ) : (
+                    <WorldMap fallback={fallback} siteFilter={siteNames} height={240} />
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Chart row — R6-7: the Results Chart card renders FIRST (the
                 Results Table card moved below it); R4-a per-field
@@ -487,31 +514,6 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
               </div>
             </div>
 
-            {/* Map thumbnail of the included sites. Share (public) mode keeps
-                the card but renders the site list instead of the Leaflet
-                map: the map would fire discovery (401 for an anonymous
-                viewer — console noise) and external tile requests; the
-                names ARE the card's data. Table/chart/calendar parity is
-                unaffected (decision 10). */}
-            {siteNames.length > 0 && (
-              <div className="dash-card">
-                <div className="dash-card-head">
-                  <span className="dash-card-title">Sites in Run</span>
-                  {/* R6-4: the chip/legend strip listing every site/OS value
-                      is removed; the widget keeps its title + real content
-                      (map / chips) below. */}
-                </div>
-                <div className="px-3 pb-3">
-                  {isShare ? (
-                    <div className="d-flex flex-wrap gap-2">
-                      {siteNames.map(s => <span key={s} className="chip">{s}</span>)}
-                    </div>
-                  ) : (
-                    <WorldMap fallback={fallback} siteFilter={siteNames} height={240} />
-                  )}
-                </div>
-              </div>
-            )}
           </>
         )}
       </div>

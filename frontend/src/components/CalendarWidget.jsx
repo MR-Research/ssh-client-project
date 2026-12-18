@@ -278,11 +278,6 @@ export default function CalendarWidget({ rows = [], field = '', height = 300, di
     });
   };
 
-  // Summary strip — counts reflect the (possibly navigator-filtered) view.
-  const futureCount = filtered.filter(e => e.epoch >= today).length;
-  const pastCount = filtered.length - futureCount;
-  const latest = filtered.length ? new Date(filtered[filtered.length - 1].epoch) : null;
-
   const addStyle = disabled ? { opacity: 0.5, pointerEvents: 'none' } : undefined;
   const bodyH = Math.max(180, height - 90);
 
@@ -332,12 +327,6 @@ export default function CalendarWidget({ rows = [], field = '', height = 300, di
         >
           Clear
         </button>
-        <span className="small ms-auto" style={{ color: '#6c757d' }}>
-          {filtered.length
-            ? `${filtered.length} entr${filtered.length === 1 ? 'y' : 'ies'} · ${futureCount} upcoming · ${pastCount} passed` +
-              (latest ? ` · latest ${dayKey(latest)}` : '')
-            : 'no parseable dates in this field'}
-        </span>
       </div>
 
       {/* Item 4: two-column panel — month grid | chronological list view. */}
@@ -511,11 +500,6 @@ export default function CalendarWidget({ rows = [], field = '', height = 300, di
         </div>
       </div>
 
-      <div className="small mt-2" style={{ color: '#6c757d' }}>
-        colour: <span style={{ color: '#0d6efd' }}>■</span> upcoming · <span style={{ color: '#dc3545' }}>■</span> passed ·
-        click an UPCOMING entry to add &ldquo;Update password&rdquo; to your calendar (.ics) — expired entries are view-only;
-        the list view (right) filters the same events: This week / This month / Expired / All
-      </div>
     </div>
   );
 }

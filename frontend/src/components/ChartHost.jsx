@@ -726,19 +726,19 @@ export default function ChartHost({
           </label>
         )}
       </div>
-      {mode !== 'summary' && (
+      {mode !== 'summary' && renderer !== 'calendar' && (
         // R6-4(D): the summary-view meta line is GONE (the R6-8 2-slice
-        // donut makes it stale; the title carries identity). The functional
-        // field-type / grouped-by / duration-unit / calendar hints stay for
-        // the pinned-field mode — a meta span that would end up empty is
-        // removed entirely, leaving no stray separators.
+        // donut makes it stale; the title carries identity). R6: the CALENDAR
+        // renderer's meta ('field type datetime drives the plot · click an
+        // entry to export a .ics …') is gone too — the field select + the
+        // calendar's own affordances speak. The functional grouped-by /
+        // duration-unit hints stay for the pinned-field chart modes.
         <div className="small mb-2" style={{ color: '#6c757d' }}>
           {field && TYPE_META[selType]
             ? `field type ${selType}${selEnum ? ` (enum: ${selEnum.join(' / ')})` : ''} drives the plot`
             : 'field chart_type resolves the plot (default: barplot)'}
           {groupMeta ? ` · grouped by ${groupMeta.gv} (${groupMeta.ga} of ${groupMeta.servers} server${groupMeta.servers === 1 ? '' : 's'})` : ''}
           {renderer === 'durbar' ? ` · values are elapsed seconds (C3), axis unit: ${durUnit === 'auto' ? 'auto' : durUnit}` : ''}
-          {renderer === 'calendar' ? ' · click an entry to export a .ics ("Update password") for your OS calendar' : ''}
         </div>
       )}
       {chart}
