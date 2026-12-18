@@ -28,8 +28,9 @@
 //     ≤45vh with internal scrolling; near-full-height on small screens): the
 //     full results area — Summarized/Raw tabs, the item-4 SELECTOR FILTERS
 //     (#rc-results-cmd, #rc-filter-site, #rc-filter-server + id search),
-//     GenericResultsTable — plus the Summarize switch and the Activity Log,
-//     keeping today's col-8/col-4 grouping.
+//     GenericResultsTable (the summarized/raw VIEW toggle is client-side
+//     presentation over the raw rows) — plus the Activity Log, keeping
+//     today's col-8/col-4 grouping.
 //
 // EXECUTION SELECTION vs DISPLAY FILTERS: the `selection` state
 // ({ commands, sites, servers } — the frontend mirror of lib/selection.js;
@@ -56,16 +57,18 @@
 //     manifest compat); commandNames (additive, R4-b) carries the planned
 //     command list for the RunDetail owner to consume later.
 //
-// Summarize-mode rows are snapshot leaves keyed by host (no server name on
-// the wire); when the leaf's (site, platform) group resolves to exactly one
-// known server from discovery.availableServersDetailed, serverId is
-// back-mapped so the table shows the server name and the server filter can
-// match it (raw-mode envelopes already carry server.name).
+// R6-12: the server-side summarize mode is gone from the UI — every run
+// request goes to the non-summarized endpoint (raw NDJSON envelopes, one per
+// server). Raw envelopes already carry server.name on the wire; as a
+// defensive fallback a row whose envelope had no server block is back-mapped
+// when its (site, platform) group resolves to exactly one known server from
+// discovery.availableServersDetailed, so the server filter can still match
+// it.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { discover, runSelectionUrl } from '../lib/api';
 import { streamNdjson } from '../lib/ndjson-stream';
 import { emptySelection, planSelection, togglePicker } from '../lib/selection';
-import { flattenSnapshot, envelopeRows, summarizeRows } from '../lib/metrics';
+import { envelopeRows, summarizeRows } from '../lib/metrics';
 import { coerceResult, fieldsFor } from '../lib/schema';
 import GenericResultsTable from './GenericResultsTable';
 import RunPicker from './RunPicker';
@@ -98,13 +101,11 @@ export default function RunConsole() {
   // together; the sites/servers FACETS are independent, R4-b-2).
   const [panel, setPanel] = useState(null);
   const [pickerTrigger, setPickerTrigger] = useState(null); // strip trigger id that opened the picker
-  const [summarize, setSummarize] = useState(true);
   const [running, setRunning] = useState(false);
   const [aborted, setAborted] = useState(false);
   const [startedAt, setStartedAt] = useState(null);
   const [finishedAt, setFinishedAt] = useState(null);
-  const [streamMode, setStreamMode] = useState(null); // 'summarize' | 'raw'
-  const [view, setView] = useState('summarized');     // table tab
+  const [view, setView] = useState('summarized');     // table tab (client-side view over the raw rows)
   const [rows, setRows] = useState([]);
   const [envelopes, setEnvelopes] = useState([]);
   const [received, setReceived] = useState(0);
@@ -147,21 +148,21 @@ export default function RunConsole() {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [log]);
 
-  // Raw mode: display rows derive from the accumulated envelopes. Each
-  // envelope is EXPANDED per-envelope (lib/metrics.envelopeRows — array
-  // json_response / _items become one row per element), so multi-row
-  // envelopes keep their rows aligned with the envelope's server (the old
-  // index-parallel build misaligned row i with envelope i once any envelope
-  // expanded to more than one row).
+  // Display rows derive from the accumulated raw envelopes. Each envelope is
+  // EXPANDED per-envelope (lib/metrics.envelopeRows — array json_response /
+  // _items become one row per element), so multi-row envelopes keep their
+  // rows aligned with the envelope's server (the old index-parallel build
+  // misaligned row i with envelope i once any envelope expanded to more than
+  // one row).
   useEffect(() => {
-    if (streamMode === 'raw' && envelopes.length) {
+    if (envelopes.length) {
       setRows(envelopes.flatMap(e => envelopeRows(e).map(r => ({
         ...r,
         serverId: e?.server?.name,
         updatedAt: Date.now()
       }))));
     }
-  }, [envelopes, streamMode]);
+  }, [envelopes]);
 
   // Plan context for the frontend mirror (R4-b): the same fleet knowledge
   // shape the backend planSelection takes, derived from discovery — allowed
@@ -267,8 +268,11 @@ export default function RunConsole() {
   const startRun = useCallback((selectionOverride) => {
     if (running) return;
     const sel = selectionOverride || selection;
-    const { url, label } = runSelectionUrl(sel, { summarize });
-    const mode = summarize ? 'summarize' : 'raw';
+    // R6-12: always the NON-summarized endpoint — the summarize switch is
+    // gone, and runSelectionUrl's summarize option defaults to true in
+    // lib/api.js, so false is passed explicitly (the summarize query param
+    // is never sent).
+    const { url, label } = runSelectionUrl(sel, { summarize: false });
     // Preflight with the frontend mirror of the frozen R4-b rules: a plan
     // rejected here is rejected by GET /run with the same code/message
     // (400 { success:false, reason, message }) — fail fast before any request.
@@ -283,7 +287,6 @@ export default function RunConsole() {
     setRows([]);
     setEnvelopes([]);
     setReceived(0);
-    setStreamMode(mode);
     setView('summarized');
     setFilters({ command: '', site: '', server: '', search: '' });
     setAborted(false);
@@ -307,22 +310,16 @@ export default function RunConsole() {
           skippedRef.current.wire += 1;
           skippedRef.current.reasons.add(msg._skip_reason || 'not_allowed');
           pushLog('warn', `skipped — ${msg.commandName} @ ${msg.server?.name || '?'} (${msg._skip_reason || 'not_allowed'}: ${msg._ssh_error || 'not authorized'})`);
-          if (mode === 'raw') setEnvelopes(prev => [...prev, msg]);
+          setEnvelopes(prev => [...prev, msg]);
           return;
         }
-        if (mode === 'summarize') {
-          // summarize=true lines are full aggregates → view-replace.
-          const rs = flattenSnapshot(msg).map(r => ({ ...r, updatedAt: Date.now() }));
-          setRows(rs);
-          pushLog('ok', `snapshot received — ${rs.length} row(s): ${rs.filter(r => r.status).length} ok, ${rs.filter(r => !r.status).length} failed`);
-        } else {
-          const ok = msg._ssh_status === true;
-          pushLog(
-            ok ? 'ok' : 'err',
-            `result — ${msg.commandName} @ ${msg.server?.name || msg.server?.host || '?'} — ${ok ? 'ok' : `failed: ${msg._ssh_error || 'ssh error'}`}`
-          );
-          setEnvelopes(prev => [...prev, msg]);
-        }
+        // Raw NDJSON path only (R6-12: the summarize stream branch is gone).
+        const ok = msg._ssh_status === true;
+        pushLog(
+          ok ? 'ok' : 'err',
+          `result — ${msg.commandName} @ ${msg.server?.name || msg.server?.host || '?'} — ${ok ? 'ok' : `failed: ${msg._ssh_error || 'ssh error'}`}`
+        );
+        setEnvelopes(prev => [...prev, msg]);
       },
       onError: (res, body) => {
         // R4-c: session missing/expired (auth engaged) — bounce to the login
@@ -344,12 +341,12 @@ export default function RunConsole() {
     })
       .then(res => {
         setFinishedAt(Date.now());
-        // Post-run: manifest-equivalent warning from the skip data — in raw
-        // mode the _skipped envelopes arriving on the wire (count + reasons);
-        // summarize mode aggregates them away, so fall back to the plan's
-        // skipped list (the same numbers the backend records in the manifest).
+        // Post-run: manifest-equivalent warning from the skip data — the
+        // _skipped envelopes arriving on the wire (count + reasons); fall
+        // back to the plan's skipped list (the same numbers the backend
+        // records in the manifest) when none were observed on the wire.
         const sk = skippedRef.current;
-        const skippedCount = mode === 'raw' ? (sk.wire || sk.plan.length) : sk.plan.length;
+        const skippedCount = sk.wire || sk.plan.length;
         if (skippedCount > 0) {
           const reasons = sk.reasons.size ? [...sk.reasons] : 'not_allowed';
           pushLog('warn', `manifest-equivalent — ${skippedCount} pair(s) skipped (${reasons.join(', ')}): command not authorized on the target server, no SSH attempt made`);
@@ -372,7 +369,7 @@ export default function RunConsole() {
         setRunning(false);
         abortRef.current = null;
       });
-  }, [running, selection, summarize, planCtx, pushLog]);
+  }, [running, selection, planCtx, pushLog]);
 
   // Quick Actions card ("Run All Servers") triggers the console across
   // islands. Preserved mechanism: it pokes 'dashboard:quick-run'; here we
@@ -403,8 +400,8 @@ export default function RunConsole() {
 
   const commandCharts = discovery?.commandCharts || {};
 
-  // Summarize-mode snapshot leaves are keyed by host; back-map the server
-  // name when the (site, platform) group is unambiguous.
+  // Defensive back-map index: a raw row without a server name is attributed
+  // to the (site, platform) group when that group is unambiguous.
   const nameIndex = useMemo(() => {
     const idx = new Map();
     (discovery?.availableServersDetailed || []).forEach(s => {
@@ -529,11 +526,10 @@ export default function RunConsole() {
 
   const hasFilters = !!(filters.command || filters.site || filters.server || filters.search.trim());
   const q = filters.search.trim().toLowerCase();
-  // A server matches a row when it IS the row's server (raw mode), when its
-  // name equals the row's host, or when it is one of the discovery servers
-  // at the row's (site, platform) group — the summarize snapshot collapses
-  // same-host/same-platform servers into one leaf, so group membership is
-  // the best-available attribution.
+  // A server matches a row when it IS the row's server, when its name equals
+  // the row's host, or when it is one of the discovery servers at the row's
+  // (site, platform) group — the defensive attribution for rows whose
+  // envelope carried no server block.
   const serverMatches = (r, v) =>
     r.serverId === v ||
     r.host === v ||
@@ -579,24 +575,8 @@ export default function RunConsole() {
           <div className="d-flex align-items-center gap-2 flex-wrap px-3 pt-2 pb-1">
             <span className="dash-card-title small">Console details</span>
             <span className="dash-card-meta">
-              {discovery
-                ? (streamMode === 'raw' ? 'raw envelope per server' : 'one snapshot per stream line')
-                : 'discovery unavailable'}
+              {discovery ? 'raw envelope per server' : 'discovery unavailable'}
             </span>
-            <div className="form-check form-switch ms-auto ps-0">
-              <input
-                className="form-check-input"
-                type="checkbox"
-                role="switch"
-                id="rc-summarize"
-                checked={summarize}
-                disabled={running || !discovery}
-                onChange={e => setSummarize(e.target.checked)}
-              />
-              <label className="form-check-label small" htmlFor="rc-summarize" title="On: one snapshot per stream line · Off: one raw envelope per server (applies to the next run)">
-                Summarize
-              </label>
-            </div>
           </div>
           {discoveryError && (
             <div className="alert alert-danger py-2 small mx-3 mb-2" role="alert">
@@ -622,8 +602,6 @@ export default function RunConsole() {
                         Summarized
                       </button>
                       <button type="button" className={`btn btn-sm ${view === 'raw' ? 'btn-primary' : 'btn-outline-secondary'}`}
-                        disabled={streamMode !== 'raw'}
-                        title={streamMode !== 'raw' ? 'Raw envelopes stream only when Summarize is off' : ''}
                         onClick={() => setView('raw')} aria-pressed={view === 'raw'}>
                         Raw
                       </button>
@@ -690,7 +668,7 @@ export default function RunConsole() {
                       )}
                     </div>
                     <span className="dash-card-meta">
-                      {filtered.length} of {displayRows.length} row(s){streamMode === 'summarize' ? ' · view-replace snapshots' : ''}
+                      {filtered.length} of {displayRows.length} row(s)
                     </span>
                   </div>
                   <div className="px-3 pb-3">
@@ -732,7 +710,7 @@ export default function RunConsole() {
                           </table>
                         </div>
                       ) : (
-                        <div className="p-3 text-secondary small">No raw envelopes yet — enable Raw view on a non-summarized run.</div>
+                        <div className="p-3 text-secondary small">No raw envelopes yet — start a run.</div>
                       )
                     ) : (
                       <div style={{ maxHeight: RC_FRAME_MAX_H, overflowY: 'auto', contain: 'paint' }}>

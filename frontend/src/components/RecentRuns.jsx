@@ -112,21 +112,17 @@ export default function RecentRuns() {
         <div className="dash-card h-100">
           <div className="dash-card-head">
             <span className="dash-card-title">Quick Actions</span>
-            <span className="dash-card-meta">read-only dashboard — actions only start &amp; view runs</span>
           </div>
           <div className="px-3 pb-3 d-flex flex-column gap-2">
             <button type="button" className="btn btn-primary" onClick={onQuickRun}>
               ▶ Run All Servers
             </button>
-            <div className="small text-secondary">Starts a live run of every saved command against all servers (run console below).</div>
             <a className="btn btn-outline-secondary" href="/runs">
               🕘 View Past Runs
             </a>
-            <div className="small text-secondary">Opens the run history and hash-routed run detail (/runs#run/&lt;id&gt;).</div>
             <button type="button" className="btn btn-outline-secondary" onClick={onRefresh}>
               ↻ Refresh
             </button>
-            <div className="small text-secondary">Refetches discovery and recent runs across all dashboard panels.</div>
           </div>
         </div>
           </div>

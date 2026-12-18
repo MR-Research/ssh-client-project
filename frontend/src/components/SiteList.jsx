@@ -35,9 +35,9 @@ export default function SiteList() {
     <div className="dash-card h-100">
       <div className="dash-card-head">
         <span className="dash-card-title">Servers by Site</span>
-        <span className="dash-card-meta">{total} servers{error ? ' · refresh failed, showing last known' : ''}</span>
       </div>
       <div className="px-3 pb-3">
+        {error && <div className="alert alert-warning py-1 px-2 small" role="status">Refresh failed — showing last known data</div>}
         {sites.map(s => (
           <div key={s.id} className="mb-2">
             <div className="d-flex align-items-baseline" style={{ fontSize: 12 }}>

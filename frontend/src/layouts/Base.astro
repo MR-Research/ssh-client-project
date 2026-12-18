@@ -56,8 +56,9 @@ const sidebarInner = (mobile = false) => `
   <nav class="sb-nav" aria-label="Primary navigation">
     ${renderNav()}
   </nav>
-  ${userCard}
-  <div class="sb-foot">read-only · no credentials stored</div>`;
+  ${userCard}`;
+  // R6-4: the sidebar footer line (credentials note) is removed — element
+  // dropped because it would end up empty; its CSS rules go with it.
 ---
 
 <!doctype html>
@@ -67,6 +68,22 @@ const sidebarInner = (mobile = false) => `
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="generator" content={Astro.generator} />
     <title>{title}</title>
+    <script is:inline>
+      // R6-11: public-share chrome removal. Runs EARLY (head, before body
+      // parse) so a share-token URL renders chrome-free with no flash: a hash
+      // of exactly a 32-hex-char share token flags the document; a
+      // hashchange listener tracks SPA hash navigation between a run view
+      // and a share token (and back). Role-blind by design (decision D4).
+      (function () {
+        var re = /^#\/?[a-f0-9]{32}$/;
+        function apply() {
+          if (re.test(location.hash)) document.documentElement.setAttribute('data-public-chrome', '1');
+          else document.documentElement.removeAttribute('data-public-chrome');
+        }
+        apply();
+        window.addEventListener('hashchange', apply);
+      })();
+    </script>
   </head>
   <body>
     <a class="visually-hidden-focusable" href="#main">Skip to content</a>
@@ -97,17 +114,12 @@ const sidebarInner = (mobile = false) => `
               <span class="avatar-sm" aria-hidden="true">OA</span>
               <span>ops-admin</span>
             </span>
-            <span class="badge badge-neutral rounded-pill d-inline-block d-sm-none">read-only</span>
           </div>
         </header>
 
         <main id="main" class="flex-grow-1 p-3 p-md-4" style="width: 100%; max-width: 1480px; margin: 0 auto;">
           <slot />
         </main>
-
-        <footer class="px-3 pb-2 text-end" style="font-size: 10px; color: #adb5bd;">
-          ssh-ops dashboard · read-only · static build
-        </footer>
 
         {bottomBar && (
           <div class="bottombar" aria-label="Run console bar">
@@ -135,6 +147,10 @@ const sidebarInner = (mobile = false) => `
       function setCollapsed(collapsed, persist) {
         if (!shell) return;
         shell.classList.toggle('sb-collapsed', collapsed);
+        // R6-1: structural collapse flag — CSS keys username visibility off
+        // this attribute, not off class/aria-expanded alone (the `d-block`
+        // utility on .sb-user-name otherwise wins the cascade).
+        shell.setAttribute('data-collapsed', collapsed ? '1' : '0');
         if (desktopBtn) desktopBtn.setAttribute('aria-expanded', String(!collapsed));
         if (persist) {
           try { localStorage.setItem('sbCollapsed', collapsed ? '1' : '0'); } catch (e) { /* storage unavailable */ }
@@ -155,10 +171,14 @@ const sidebarInner = (mobile = false) => `
       if (mobileBtn && offcanvasEl) {
         mobileBtn.addEventListener('click', () =>
           bootstrap.Offcanvas.getOrCreateInstance(offcanvasEl).toggle());
-        offcanvasEl.addEventListener('shown.bs.offcanvas', () =>
-          mobileBtn.setAttribute('aria-expanded', 'true'));
-        offcanvasEl.addEventListener('hidden.bs.offcanvas', () =>
-          mobileBtn.setAttribute('aria-expanded', 'false'));
+        offcanvasEl.addEventListener('shown.bs.offcanvas', () => {
+          mobileBtn.setAttribute('aria-expanded', 'true');
+          if (shell) shell.setAttribute('data-collapsed', '0'); // R6-1: offcanvas open ⇒ name visible
+        });
+        offcanvasEl.addEventListener('hidden.bs.offcanvas', () => {
+          mobileBtn.setAttribute('aria-expanded', 'false');
+          if (shell) shell.setAttribute('data-collapsed', '1'); // R6-1: offcanvas hidden ⇒ name hidden
+        });
       }
     </script>
 
@@ -193,7 +213,7 @@ const sidebarInner = (mobile = false) => `
               if (chip) {
                 chip.title = name;
                 chip.innerHTML = '<span class="avatar-sm" aria-hidden="true">' + initialsOf(name) + '</span><span>' + name + '</span>'
-                  + '<button type="button" class="chip-link" id="logout-btn" style="font-size:12px;color:#6c757d" title="Sign out">Sign out</button>';
+                  + '<button type="button" class="chip-link" id="logout-btn" title="Sign out">Sign out</button>';
                 var lb = document.getElementById('logout-btn');
                 if (lb) lb.addEventListener('click', function () {
                   fetch('/api/auth/logout?format=json', { method: 'POST', credentials: 'same-origin' })
@@ -209,7 +229,7 @@ const sidebarInner = (mobile = false) => `
               var next = encodeURIComponent(location.pathname + location.search + (location.hash || ''));
               if (chip) {
                 chip.title = 'Sign in';
-                chip.innerHTML = '<span class="avatar-sm" aria-hidden="true">\u2192</span><a class="chip-link" style="font-size:13px;color:#0d6efd" href="/login?next=' + next + '">Sign in</a>';
+                chip.innerHTML = '<span class="avatar-sm" aria-hidden="true">\u2192</span><a class="chip-link" href="/login?next=' + next + '">Sign in</a>';
               }
               setSidebar('Sign in', '\u2192');
             }
@@ -241,8 +261,17 @@ const sidebarInner = (mobile = false) => `
       .sb-user { margin: 0 8px; padding: 8px 12px; background: #2b3035; border-radius: 6px; display: flex; align-items: center; gap: 10px; }
       .sb-avatar { width: 28px; height: 28px; border-radius: 50%; background: #495057; color: #dee2e6; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; flex: 0 0 auto; }
       .sb-user-name { color: #dee2e6; font-size: 12px; }
-      .sb-foot { margin: 10px 8px 16px; padding: 0 12px; color: #495057; font-size: 10px; }
+      /* R6-4: the .sb-foot rule is dropped with the removed footer element. */
       .offcanvas-sb { background: #212529; color: #dee2e6; }
+
+      /* R6-1 (structural): the username hides whenever the toggle is not
+         expanded — desktop collapsed AND mobile offcanvas hidden — keyed off
+         data-collapsed on #app-shell (set by setCollapsed() + the offcanvas
+         shown/hidden handlers). !important because .sb-user-name also carries
+         Bootstrap's `d-block` (display:block !important), which is why the
+         class-keyed rule alone demonstrably failed for the user. Covers both
+         rendered copies (fixed sidebar + offcanvas). */
+      #app-shell[data-collapsed="1"] .sb-user .sb-user-name { display: none !important; }
 
       /* lg+: sidebar pinned for the viewport; content offset by its width.
          `.sb-collapsed` (set by the hamburger) shrinks it to a 64px
@@ -255,9 +284,14 @@ const sidebarInner = (mobile = false) => `
         .app-shell.sb-collapsed .sidebar .sb-logo { justify-content: center; gap: 0; padding: 16px 0; }
         .app-shell.sb-collapsed .sidebar .sb-logo-title,
         .app-shell.sb-collapsed .sidebar .sb-section,
-        .app-shell.sb-collapsed .sidebar .sb-foot,
         .app-shell.sb-collapsed .sidebar .sb-item .sb-item-label,
-        .app-shell.sb-collapsed .sidebar .sb-user .sb-user-name { display: none; }
+        .app-shell.sb-collapsed .sidebar .sb-user .sb-user-name { display: none !important; }
+        /* R6-1: compact-view icons ≥25% larger — measured baseline icon box
+           14×14px (identical in both states); 18px = +28.6%, the smallest
+           integer step that clears 125%. No clipping (64px rail), labels
+           stay hidden; extended to the structural data-collapsed flag. */
+        .app-shell.sb-collapsed .sidebar .sb-icon svg,
+        #app-shell[data-collapsed="1"] .sidebar .sb-icon svg { width: 18px; height: 18px; }
         .app-shell.sb-collapsed .sidebar .sb-divider { margin: 0; }
         .app-shell.sb-collapsed .sidebar .sb-nav { align-items: center; }
         .app-shell.sb-collapsed .sidebar .sb-item { justify-content: center; gap: 0; padding: 8px 0; }
@@ -294,10 +328,22 @@ const sidebarInner = (mobile = false) => `
       .badge-neutral { background: #e9ecef; color: #495057; }
 
       /* Widgets (STYLE.md §4/§6) */
-      .chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 14px; background: #e9ecef; border: 1px solid #ced4da; color: #495057; font-size: 11px; }
+      /* R6-10: removable filter/selection chips — real padding (4px 10px),
+         min-height 28px (height → min-height so longer labels can grow),
+         pill radius unchanged (chip family), ✕ glyph gets margin-left 6px;
+         no hover/focus rules existed for .chip, so none added. */
+      .chip { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 4px 10px; border-radius: 14px; background: #e9ecef; border: 1px solid #ced4da; color: #495057; font-size: 11px; }
       .chip.active { background: #0d6efd; border-color: #0d6efd; color: #ffffff; }
-      .chip .x { opacity: 0.55; }
-      .chip-link { font-size: 11px; color: #0d6efd; text-decoration: none; }
+      .chip .x { opacity: 0.55; margin-left: 6px; }
+      /* R6-2: same small-button treatment as the .chip family (padding /
+         border / pill radius / grey-on-hover feel derived from the existing
+         button-ish CSS in this file) — one uniform chip-link style for
+         #logout-btn, the sidebar sign-in link, picker All/None and the
+         results-tab reset; focus-visible ring retained. */
+      .chip-link { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 4px 10px; border: 1px solid #ced4da; border-radius: 14px; background: #e9ecef; color: #495057; font-size: 11px; text-decoration: none; cursor: pointer; }
+      .chip-link:hover { background: #dee2e6; border-color: #adb5bd; color: #343a40; }
+      .chip-link:focus-visible { outline: 2px solid #0d6efd; outline-offset: 1px; }
+      .chip-link:disabled { opacity: 0.65; }
       .prog-track { background: #e9ecef; border: 1px solid #dee2e6; border-radius: 6px; height: 10px; overflow: hidden; }
       .prog-fill { background: #6c757d; border-radius: 5px; height: 100%; }
 
@@ -392,7 +438,9 @@ const sidebarInner = (mobile = false) => `
         .rc-picker { max-height: calc(100vh - var(--app-bottombar-h) - 70px); }
       }
       .rc-picker-header { position: sticky; top: 0; z-index: 2; background: #f8f9fa; border-bottom: 1px solid #dee2e6; padding: 8px 12px 6px; }
-      .rc-picker-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 8px 12px 12px; }
+      /* R6-3: left padding 12px → 30px (checkbox column sits inside the
+         viewport); other edges unchanged. */
+      .rc-picker-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 8px 12px 12px 30px; }
       .rc-picker-footer { position: sticky; bottom: 0; z-index: 2; background: #f8f9fa; border-top: 1px solid #dee2e6; padding: 6px 12px; }
       .rc-trigger[aria-expanded='true'] { border-color: #0d6efd; color: #0d6efd; }
       .rc-blocked-note { color: #997404; }
@@ -416,6 +464,22 @@ const sidebarInner = (mobile = false) => `
       .log-line.warn { color: #ffd43b; }
       .log-line.recent { color: #dee2e6; }
       .console-cursor { color: #495057; }
+
+      /* R6-11: public-share chrome removal — html[data-public-chrome] is set
+         by the early <head> inline script for 32-hex share-token hashes.
+         An anonymous recipient of /runs#<token> sees ONLY the shared run
+         view: topbar (breadcrumb + user-chip sign-in/sign-out), the fixed
+         sidebar, the mobile offcanvas + its toggle, and the sidebar user
+         block all disappear; content margin resets to full width. !important
+         overrides Bootstrap's d-lg-flex / d-sm-inline-flex utilities on the
+         hidden elements. */
+      html[data-public-chrome="1"] .topbar,
+      html[data-public-chrome="1"] .sidebar,
+      html[data-public-chrome="1"] .offcanvas-sb,
+      html[data-public-chrome="1"] .offcanvas-backdrop,
+      html[data-public-chrome="1"] .sb-user,
+      html[data-public-chrome="1"] .user-chip { display: none !important; }
+      html[data-public-chrome="1"] .main-col { margin-left: 0 !important; }
     </style>
   </body>
 </html>

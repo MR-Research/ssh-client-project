@@ -182,7 +182,9 @@ export default function RunList() {
         <div className="d-flex flex-wrap align-items-center gap-2 mt-2 pt-2 border-top" style={{ borderColor: '#dee2e6' }}>
           <span className="small" style={{ color: '#6c757d' }}>
             showing {filtered.length === 0 ? 0 : (pageSafe - 1) * PAGE + 1}–{Math.min(pageSafe * PAGE, filtered.length)} of {filtered.length} run(s)
-            {applied.command || applied.site || applied.from || applied.to ? ' (filtered)' : ''} · retention: ≤ {RETENTION_CAP} runs / 7 days (backend-pruned)
+            {applied.command || applied.site || applied.from || applied.to ? ' (filtered)' : ''}
+            {/* R6-4: the retention fragment removed; RETENTION_CAP stays —
+                it still caps the listRuns(RETENTION_CAP) fetch above. */}
           </span>
           <div className="ms-auto d-flex gap-1">
             <button type="button" className="btn btn-outline-secondary btn-sm" disabled={pageSafe <= 1}

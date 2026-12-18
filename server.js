@@ -7,6 +7,7 @@ const mockLatencyMs = parseInt(process.env.MOCK_LATENCY_MS, 10) || 100;
 
 // Summarize mode: time window (ms) used to batch results that arrive close
 // together into a single aggregated NDJSON line. Reduces bandwidth / round-trips.
+// @deprecated R6-12: kept for compatibility — the UI no longer calls it
 const summarizeWindowMs = parseInt(process.env.SUMMARIZE_WINDOW_MS, 10) || 500;
 
 // Dependencies
@@ -303,6 +304,7 @@ function createNDJSONWriter(res) {
 
 /**
  * Summarize-mode NDJSON writer.
+ * @deprecated R6-12: kept for compatibility — the UI no longer calls it
  *
  * Groups results by the command that produced them, then down into
  * per-platform collections of sources. Each output metric is recorded under
@@ -638,6 +640,7 @@ app.get('/sites', (req, res) => {
   if (pending === 0) { res.end(); return; }
 
   res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
+  // @deprecated R6-12: kept for compatibility — the UI no longer calls it
   const summarize = req.query.summarize === 'true';
   const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, pending) : createNDJSONWriter(res), pending);
 
@@ -689,6 +692,7 @@ app.get('/sites/site/:id', (req, res) => {
       if (cmds.length === 0) { res.end(); return; }
 
       res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
+      // @deprecated R6-12: kept for compatibility — the UI no longer calls it
       const summarize = req.query.summarize === 'true';
       const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, cmds.length) : createNDJSONWriter(res), cmds.length);
       let completed = 0;
@@ -735,6 +739,7 @@ app.get('/sites/site/:id', (req, res) => {
     if (cmds.length === 0) { res.end(); return; }
 
     res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
+    // @deprecated R6-12: kept for compatibility — the UI no longer calls it
     const summarize = req.query.summarize === 'true';
     const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, cmds.length) : createNDJSONWriter(res), cmds.length);
     let completed = 0;
@@ -803,6 +808,7 @@ app.get('/sites/site/:id/servers', (req, res) => {
       if (pending === 0) { res.end(); return; }
 
       res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
+      // @deprecated R6-12: kept for compatibility — the UI no longer calls it
       const summarize = req.query.summarize === 'true';
       const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, pending) : createNDJSONWriter(res), pending);
 
@@ -857,6 +863,7 @@ app.get('/sites/site/:id/servers', (req, res) => {
     if (pending === 0) { res.end(); return; }
 
     res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
+    // @deprecated R6-12: kept for compatibility — the UI no longer calls it
     const summarize = req.query.summarize === 'true';
     const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, pending) : createNDJSONWriter(res), pending);
 
@@ -914,6 +921,7 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
         if (cmds.length === 0) { res.end(); return; }
 
         res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
+        // @deprecated R6-12: kept for compatibility — the UI no longer calls it
         const summarize = req.query.summarize === 'true';
         const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, cmds.length) : createNDJSONWriter(res), cmds.length);
         let completed = 0;
@@ -962,6 +970,7 @@ app.get('/sites/site/:id/servers/:name', (req, res) => {
     if (cmds.length === 0) { res.end(); return; }
 
     res.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'application/json; charset=utf-8' });
+    // @deprecated R6-12: kept for compatibility — the UI no longer calls it
     const summarize = req.query.summarize === 'true';
     const writer = results.trackRun(req, res, summarize ? createSummarizeWriter(res, summarizeWindowMs, cmds.length) : createNDJSONWriter(res), cmds.length);
     let completed = 0;
@@ -1068,6 +1077,7 @@ function runHandler(req, res) {
     sel.commandName = rawCommandName;
   }
 
+  // @deprecated R6-12: kept for compatibility — the UI no longer calls it
   const summarizeRaw = param('summarize');
   const summarize = summarizeRaw === 'true' || summarizeRaw === true;
 

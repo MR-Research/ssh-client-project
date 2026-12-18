@@ -6,9 +6,9 @@
 // command-level chart_type was removed from the schemas, so the per-field
 // type renders directly, no override. R4 item 9 adds a second mode:
 //   • mode 'field' (default, pinned command): per-field rendering below.
-//   • mode 'summary' (unpinned / "All commands"): a 3-slice donut —
-//     R5-3: received / succeeded / failed (Expected is a KPI/manifest
-//     concept only, never a pie slice) — built from the `summary` prop
+//   • mode 'summary' (unpinned / "All commands"): a 2-slice donut —
+//     R6-8: succeeded / failed (received and expected are KPI/manifest
+//     concepts only, never pie slices) — built from the `summary` prop
 //     (chart-summary.js) — the field <select> is hidden; explicit react-
 //     apexcharts v2 gotchas: top-level type="pie" + height props, remount
 //     key `summary:${JSON.stringify(summary)}` (summaryQuartet drops the
@@ -60,7 +60,7 @@ import { useEffect, useMemo, useState } from 'react';
 import ReactApexChart from 'react-apexcharts';
 import CalendarWidget from './CalendarWidget.jsx';
 import { chartTypeFor, coerceValue, fieldHidden, fieldsFor, fieldType, fieldEnum, enumsFor, fieldsDetailedFor } from '../lib/schema';
-import { parseNumeric, DURATION_UNIT_FACTORS, autoDurationUnit, formatDurationSeconds } from '../lib/metrics';
+import { parseNumeric, DURATION_UNIT_FACTORS, autoDurationUnit } from '../lib/metrics';
 import { summaryPieSpec } from '../lib/chart-summary';
 import { apexOptions, PALETTE, ERROR_COLOR, GRID_COLOR } from '../lib/theme';
 
@@ -207,8 +207,8 @@ export default function ChartHost({
   let chart;
   if (mode === 'summary') {
     // R4 item 9 — FIRST branch (after all hooks, before the empty-data
-    // branches): summary donut (3 slices: received / succeeded / failed —
-    // R5-3). Explicit react-apexcharts v2 props (type="pie" + height);
+    // branches): summary donut (2 slices: succeeded / failed — R6-8).
+    // Explicit react-apexcharts v2 props (type="pie" + height);
     // values in the key force a clean remount on every counter change.
     const spec = summaryPieSpec(summary);
     if (!summary || spec.empty) {
@@ -234,17 +234,14 @@ export default function ChartHost({
                   size: '74%',
                   labels: {
                     show: true,
-                    // Honest center: the RECEIVED slice itself — Apex's default
-                    // center formatter sums the series (received+succeeded+failed
-                    // ≈ 2x received), which would lie under a 'received' label.
+                    // R6-8 honest center: the 2-slice donut's plotted total.
+                    // Apex's default center formatter sums the series
+                    // (succeeded + failed), which is exactly what 'results'
+                    // should say — no custom formatter needed.
                     total: {
                       show: true,
-                      label: 'received',
-                      fontSize: '11px',
-                      formatter: w => {
-                        const i = spec.labels.indexOf('Received');
-                        return i >= 0 ? w.globals.series[i] : 0;
-                      }
+                      label: 'results',
+                      fontSize: '11px'
                     },
                     fontSize: '16px', color: '#343a40'
                   }
@@ -308,6 +305,18 @@ export default function ChartHost({
     const unit = durUnit !== 'auto' && DURATION_UNIT_FACTORS[durUnit] ? durUnit : autoDurationUnit(maxSec);
     const factor = DURATION_UNIT_FACTORS[unit];
     const unitPlural = { s: 'seconds', min: 'minutes', hr: 'hours', day: 'days', yr: 'years' }[unit];
+    // R6-9: unit-TRUE tick/tooltip formatter (ChartHost-local pure helper —
+    // lib/metrics.js is mirrored and stays untouched). The series is already
+    // in unit space (÷ factor), so ticks/tooltip print the unit-space value
+    // with the unit's compact suffix — never re-expanded to seconds:
+    // yr → "0.37 yr", day → "14 d", hr → "6.5 hr". Rounding ≤ 2 decimals,
+    // trailing zeros trimmed. (Before: formatDurationSeconds(v * factor)
+    // printed human durations like "30d" on a year-scaled axis.)
+    const unitSuffix = { s: 's', min: 'min', hr: 'hr', day: 'd', yr: 'yr' }[unit];
+    const fmtUnitValue = v => {
+      const rounded = Math.round(v * 100) / 100;
+      return `${String(rounded)} ${unitSuffix}`;
+    };
     chart = (
       <ReactApexChart
               height={height}
@@ -322,13 +331,15 @@ export default function ChartHost({
           yaxis: {
             min: 0,
             title: { text: `${field} (${unitPlural})`, style: { fontSize: '11px', color: '#6c757d', fontWeight: 600 } },
-            // Human-readable ticks: rescale the (unit-divided) tick back to
-            // seconds and format it; the axis title carries the unit.
-            labels: { formatter: v => (v == null ? '' : formatDurationSeconds(v * factor)) }
+            // R6-9: ticks show plain unit-space numbers with the unit's
+            // compact suffix ("14 d", "6.5 hr", "0.37 yr"); the axis title
+            // still carries the unit in plural form.
+            labels: { formatter: v => (v == null ? '' : fmtUnitValue(v)) }
           },
           tooltip: {
             theme: 'light',
-            y: { formatter: v => (v == null ? '—' : `${formatDurationSeconds(v * factor)} (${formatDurationSeconds(v * factor, unit)})`) }
+            // Same unit-space value + suffix — no double-formatted seconds.
+            y: { formatter: v => (v == null ? '—' : fmtUnitValue(v)) }
           }
         }}
         series={[{ name: field, data: secs.map(v => (v == null ? null : v / factor)) }]}
@@ -715,16 +726,21 @@ export default function ChartHost({
           </label>
         )}
       </div>
-      <div className="small mb-2" style={{ color: '#6c757d' }}>
-        {mode === 'summary'
-          ? 'summary view (all commands) — received / succeeded / failed donut'
-          : field && TYPE_META[selType]
+      {mode !== 'summary' && (
+        // R6-4(D): the summary-view meta line is GONE (the R6-8 2-slice
+        // donut makes it stale; the title carries identity). The functional
+        // field-type / grouped-by / duration-unit / calendar hints stay for
+        // the pinned-field mode — a meta span that would end up empty is
+        // removed entirely, leaving no stray separators.
+        <div className="small mb-2" style={{ color: '#6c757d' }}>
+          {field && TYPE_META[selType]
             ? `field type ${selType}${selEnum ? ` (enum: ${selEnum.join(' / ')})` : ''} drives the plot`
             : 'field chart_type resolves the plot (default: barplot)'}
-        {groupMeta ? ` · grouped by ${groupMeta.gv} (${groupMeta.ga} of ${groupMeta.servers} server${groupMeta.servers === 1 ? '' : 's'})` : ''}
-        {renderer === 'durbar' ? ` · values are elapsed seconds (C3), axis unit: ${durUnit === 'auto' ? 'auto' : durUnit}` : ''}
-        {renderer === 'calendar' ? ' · click an entry to export a .ics ("Update password") for your OS calendar' : ''}
-      </div>
+          {groupMeta ? ` · grouped by ${groupMeta.gv} (${groupMeta.ga} of ${groupMeta.servers} server${groupMeta.servers === 1 ? '' : 's'})` : ''}
+          {renderer === 'durbar' ? ` · values are elapsed seconds (C3), axis unit: ${durUnit === 'auto' ? 'auto' : durUnit}` : ''}
+          {renderer === 'calendar' ? ' · click an entry to export a .ics ("Update password") for your OS calendar' : ''}
+        </div>
+      )}
       {chart}
     </div>
   );
