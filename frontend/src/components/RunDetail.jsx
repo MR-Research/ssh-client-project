@@ -307,10 +307,10 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
   const chartRows = pinnedCmd ? tableRows : rows;
   // R4 item 9 — summary quartet from the existing manifest/sum values;
   // live runs have no `expected` (null → dropped from the donut).
-  // R5-3 — summaryQuartet now drops the non-pie keys, so `expected` falls
-  // out as an unknown key here: the donut plots received / succeeded /
-  // failed only; the KPI cards below intentionally KEEP Expected (a
-  // KPI/manifest concept — never a pie slice).
+  // R6-8 — summaryQuartet now drops every non-pie key (`received`,
+  // `expected`, junk): the donut plots SUCCEEDED / FAILED only and the
+  // center shows their plotted sum; the KPI cards below intentionally KEEP
+  // Expected/Received (KPI/manifest concepts — never pie slices).
   const summary = summaryQuartet({
     expected: isLive ? null : (m?.expected ?? sum.total),
     received: isLive ? sum.total : (m?.received ?? sum.total),
@@ -383,10 +383,11 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
       </div>
 
       <div className="px-3 pb-3">
+        {/* R6-11/L-3: NO sign-in affordance in the public view — anonymous
+            recipients get no login links from the shared run. */}
         {isShare && (
           <div className="alert alert-secondary d-flex align-items-center" role="note">
             <span>Shared run — public view</span>
-            <a className="chip-link ms-auto" href="/login">Sign in</a>
           </div>
         )}
         {error && (

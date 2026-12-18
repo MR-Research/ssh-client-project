@@ -77,8 +77,12 @@ const sidebarInner = (mobile = false) => `
       (function () {
         var re = /^#\/?[a-f0-9]{32}$/;
         function apply() {
-          if (re.test(location.hash)) document.documentElement.setAttribute('data-public-chrome', '1');
-          else document.documentElement.removeAttribute('data-public-chrome');
+          var h = location.hash;
+          if (re.test(h)) document.documentElement.setAttribute('data-public-chrome', '1');
+          else if (/^#\/?run\//.test(h)) document.documentElement.removeAttribute('data-public-chrome');
+          /* L-1: any OTHER hash (e.g. the #main skip anchor) leaves the
+             chrome mode untouched — a keyboard user on a share page must
+             not re-arm the sidebar/topbar by tabbing to the skip link. */
         }
         apply();
         window.addEventListener('hashchange', apply);
@@ -271,7 +275,15 @@ const sidebarInner = (mobile = false) => `
          Bootstrap's `d-block` (display:block !important), which is why the
          class-keyed rule alone demonstrably failed for the user. Covers both
          rendered copies (fixed sidebar + offcanvas). */
-      #app-shell[data-collapsed="1"] .sb-user .sb-user-name { display: none !important; }
+      /* M-3: the data-collapsed flag is written by BOTH the desktop toggle
+         and the mobile offcanvas handlers — scope it to the mobile viewport
+         so a closed offcanvas can never hide the FIXED sidebar's username
+         after a resize to lg+ (desktop collapse keeps using the class-keyed
+         .sb-collapsed rules inside the min-width:992 block below). */
+      @media (max-width: 991.98px) {
+        #app-shell[data-collapsed="1"] .sb-user .sb-user-name { display: none !important; }
+        #app-shell[data-collapsed="1"] .sidebar .sb-icon svg { width: 18px; height: 18px; }
+      }
 
       /* lg+: sidebar pinned for the viewport; content offset by its width.
          `.sb-collapsed` (set by the hamburger) shrinks it to a 64px
@@ -290,8 +302,7 @@ const sidebarInner = (mobile = false) => `
            14×14px (identical in both states); 18px = +28.6%, the smallest
            integer step that clears 125%. No clipping (64px rail), labels
            stay hidden; extended to the structural data-collapsed flag. */
-        .app-shell.sb-collapsed .sidebar .sb-icon svg,
-        #app-shell[data-collapsed="1"] .sidebar .sb-icon svg { width: 18px; height: 18px; }
+        .app-shell.sb-collapsed .sidebar .sb-icon svg { width: 18px; height: 18px; }
         .app-shell.sb-collapsed .sidebar .sb-divider { margin: 0; }
         .app-shell.sb-collapsed .sidebar .sb-nav { align-items: center; }
         .app-shell.sb-collapsed .sidebar .sb-item { justify-content: center; gap: 0; padding: 8px 0; }
@@ -332,9 +343,21 @@ const sidebarInner = (mobile = false) => `
          min-height 28px (height → min-height so longer labels can grow),
          pill radius unchanged (chip family), ✕ glyph gets margin-left 6px;
          no hover/focus rules existed for .chip, so none added. */
-      .chip { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 4px 10px; border-radius: 14px; background: #e9ecef; border: 1px solid #ced4da; color: #495057; font-size: 11px; }
+      /* R6-10 (reviewer M-2 scoped): the COMPACT geometry stays on .chip —
+         data/value/nav/unit chips (results tables, month nav, unit selector,
+         Sites-in-Run) keep their original 28px/0-12px form. The removable
+         filter/selection chips (picker facets, calendar day chip) carry the
+         .chip-removable modifier instead: real padding 4px 10px + min-height
+         28px. The ✕ glyph keeps margin-left 6px and gains its own padding +
+         hover so it reads as one element with a proper hit area (M-1). */
+      .chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 14px; background: #e9ecef; border: 1px solid #ced4da; color: #495057; font-size: 11px; }
+      .chip-removable { min-height: 28px; height: auto; padding: 4px 10px; }
       .chip.active { background: #0d6efd; border-color: #0d6efd; color: #ffffff; }
-      .chip .x { opacity: 0.55; margin-left: 6px; }
+      /* M-1: the ✕ is a GLYPH — reset the UA button chrome (a bare
+         <button class="x"> picks up borders/backgrounds), then give it the
+         family treatment: pill radius + padding hit-area + hover. */
+      .chip .x { opacity: 0.55; margin-left: 6px; padding: 2px 6px; border: 0; background: transparent; color: inherit; border-radius: 10px; cursor: pointer; font: inherit; line-height: 1; }
+      .chip .x:hover { opacity: 1; background: rgba(0, 0, 0, 0.06); }
       /* R6-2: same small-button treatment as the .chip family (padding /
          border / pill radius / grey-on-hover feel derived from the existing
          button-ish CSS in this file) — one uniform chip-link style for

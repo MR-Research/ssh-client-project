@@ -131,12 +131,11 @@ export default function CalendarListView({ events = [], today, disabled = false,
       <div className="d-flex flex-wrap align-items-center gap-2 mb-1" style={{ minWidth: 0 }}>
         <span className="small fw-bold" style={{ color: '#343a40' }}>list ({visible.length})</span>
         {dayFilter && (
-          <span className="chip d-inline-flex align-items-center" style={{ fontSize: 11, padding: '1px 6px' }} title="The list is filtered to this day — click ✕ to clear">
+          <span className="chip chip-removable d-inline-flex align-items-center" title="The list is filtered to this day — click ✕ to clear">
             <span>day: {dayFilter}</span>
             <button
               type="button"
-              className="btn btn-link btn-sm"
-              style={{ padding: 0, fontSize: 11, lineHeight: 1, marginLeft: 4 }}
+              className="x"
               aria-label="Clear day filter"
               disabled={disabled}
               onClick={onClearDay}

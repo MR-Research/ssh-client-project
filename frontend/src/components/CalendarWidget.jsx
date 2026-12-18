@@ -77,13 +77,15 @@ const hhmm = epoch => {
 };
 
 // R6-6 day-cell cap metrics: a chip row is 15px (10px font @ line-height 1.5)
-// + 4px mb-1 = 19px per slot; the cell chrome is p-1 (8px) + 2×1px border
-// + the 19px date row = 29px. Slots that fit in the 112px cap:
-// floor((112 − 29) / 19) = 4 → a day with >4 events shows the first 3 chips
-// and the last visible slot becomes the non-interactive "+N more" marker.
+// + 4px mb-1 = 37px per slot (MEASURED in-browser: chip row 33px + margin —
+// the original 19px estimate was wrong and clipped the marker 34px below the
+// cap); the cell chrome is p-1 (8px) + 2×1px border + the 15px date row
+// (measured) = 25px. Slots that fit in the 112px cap:
+// floor((112 − 25) / 37) = 2 → a day with >2 events shows the first chip and
+// the last visible slot becomes the non-interactive "+N more" marker.
 const CELL_MAX_H = 112;
-const CHIP_SLOT_H = 19;
-const CELL_CHROME_H = 8 + 2 + 19;
+const CHIP_SLOT_H = 37;
+const CELL_CHROME_H = 8 + 2 + 15;
 const DAY_FIT = Math.max(1, Math.floor((CELL_MAX_H - CELL_CHROME_H) / CHIP_SLOT_H));
 
 // item 3: chip/row identity — `site · label`; omit the site half when it is
@@ -381,7 +383,7 @@ export default function CalendarWidget({ rows = [], field = '', height = 300, di
                       color: isToday ? '#b06f00' : (inMonth ? '#495057' : '#adb5bd')
                     }}>{d.getDate()}</span>
                   </div>
-                  {dayEvents.map((ev, i) => {
+                  {shown.map((ev, i) => { // R6 reviewer H-1: the capped slice (NOT all dayEvents) — the '+N more' marker below is only reachable when the grid renders `shown`.
                     // Item 5: past ⇔ epoch < startOfToday() — past entries are
                     // view-only (muted chip, red dot, no 📅+, not clickable);
                     // upcoming entries keep the .ics "Add to calendar" action.

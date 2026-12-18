@@ -2,7 +2,7 @@
 // Columns: Run ID (mono) / Started / Scope / Command / Servers expected+
 // received / Success+Fail badges / Duration / View. Client-side filters
 // (command, site via endpoint heuristic, date range) with Apply/Clear per the
-// wireframe, simple pagination (20 per page + Load more), and retention meta.
+// wireframe, simple pagination (20 per page + Load more). (R6-4: the retention meta was removed.)
 // Hides itself while a #run/<id> hash route is open (RunDetail takes over).
 import { useEffect, useState } from 'react';
 import { listRuns } from '../lib/api';
