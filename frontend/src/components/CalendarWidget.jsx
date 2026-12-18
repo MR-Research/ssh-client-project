@@ -23,9 +23,14 @@
 //     "Add to calendar" .ics export (title "Update password", lib/ics.js).
 //
 // R6-5 (height parity): the list column's scroll region has no fixed
-// maxHeight cap — it fills the column (flex-grow:1), and the .row columns
-// stretch to one shared height (the month-grid side sets it); `bodyH`
-// remains only as the grid's minHeight.
+// maxHeight cap — it fills the column (flex-grow:1). The R6-5 stretch-only
+// parity ONLY holds while the grid column is the taller side: with large
+// event counts the list's intrinsic height wins and drags the row (and the
+// whole panel) out of proportion. Fix: the grid column's height is MEASURED
+// (ResizeObserver, resize fallback) and pinned onto the list column as an
+// explicit height — a definite height lets the scroll region resolve and
+// scroll INTERNALLY instead of growing the panel. `bodyH` remains only as
+// the grid's minHeight.
 // R6-6 (day-cell cap + click-to-filter): day cells keep minHeight:74 and
 // gain maxHeight:112 + overflow:hidden; a day with more chips than fit
 // shows its last visible slot as a non-interactive "+N more" marker. Cells
@@ -196,6 +201,38 @@ export default function CalendarWidget({ rows = [], field = '', height = 300, di
   // re-anchoring).
   const onClear = () => { setSiteSel(''); setNameSel(''); setHighlight(null); setDayFilter(null); };
 
+  // R6-5 (large-list fix): measure the month-grid column and pin the list
+  // column to it. ResizeObserver tracks month navigation / cell-cap changes;
+  // window-resize is the no-RO fallback. No feedback loop: the list column's
+  // height never influences the grid column's.
+  const gridColRef = useRef(null);
+  const [gridColH, setGridColH] = useState(0);
+  useEffect(() => {
+    const el = gridColRef.current;
+    if (!el) return undefined;
+    const measure = () => {
+      // INTRINSIC height, not the (flex-stretched) column rect: at xl the
+      // column is a stretched flex item, so its own height reflects the ROW
+      // — which the list column can inflate before this effect pins anything
+      // (measuring the rect locked in the disproportion). The intrinsic
+      // stack = column top → bottom of its last child (the day grid); the
+      // column carries no vertical padding (Bootstrap gutters are x-only).
+      const kids = el.children;
+      const last = kids && kids.length ? kids[kids.length - 1] : null;
+      const top = el.getBoundingClientRect().top;
+      const h = last ? Math.round(last.getBoundingClientRect().bottom - top) : 0;
+      if (h > 0) setGridColH(h);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
+    }
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   // First highlighted chip scrolls into view after Go (and after any reflow
   // the cursor jump causes).
   const rootRef = useRef(null);
@@ -305,7 +342,7 @@ export default function CalendarWidget({ rows = [], field = '', height = 300, di
 
       {/* Item 4: two-column panel — month grid | chronological list view. */}
       <div className="row g-2">
-        <div className="col-12 col-xl-7">
+        <div className="col-12 col-xl-7" ref={gridColRef}>
           {/* Toolbar: month nav chips — mirrors the plot-type chip row. */}
           <div className="d-flex flex-wrap align-items-center gap-2 mb-1">
             <button type="button" className="chip" onClick={() => step(-1)} aria-label="Previous month">‹</button>
@@ -458,7 +495,10 @@ export default function CalendarWidget({ rows = [], field = '', height = 300, di
           </div>
         </div>
 
-        <div className="col-12 col-xl-5 d-flex">
+        <div
+          className="col-12 col-xl-5 d-flex"
+          style={gridColH > 0 ? { height: gridColH, maxHeight: gridColH } : undefined}
+        >
           <CalendarListView
             events={listEvents}
             today={today}
