@@ -213,18 +213,18 @@ export default function RunPicker({ discovery, selection, preview, triggerId, on
           <span className="dash-card-title small">Run selection</span>
           <div className="d-inline-flex align-items-center gap-1 flex-wrap">
             {selection.commands.map(c => (
-              <span key={`c:${c}`} className="chip active">{c}
-                <button type="button" className="chip x" onClick={() => onToggle('commands', c)} aria-label={`Remove command ${c}`}>×</button>
+              <span key={`c:${c}`} className="chip chip-removable active">{c}
+                <button type="button" className="x" onClick={() => onToggle('commands', c)} aria-label={`Remove command ${c}`}>×</button>
               </span>
             ))}
             {selection.sites.map(id => (
-              <span key={`s:${id}`} className="chip active">{siteName(id) || id}
-                <button type="button" className="chip x" onClick={() => onToggle('sites', id)} aria-label={`Remove site ${id}`}>×</button>
+              <span key={`s:${id}`} className="chip chip-removable active">{siteName(id) || id}
+                <button type="button" className="x" onClick={() => onToggle('sites', id)} aria-label={`Remove site ${id}`}>×</button>
               </span>
             ))}
             {selection.servers.map(v => (
-              <span key={`v:${v}`} className="chip active">{v}
-                <button type="button" className="chip x" onClick={() => onToggle('servers', v)} aria-label={`Remove server ${v}`}>×</button>
+              <span key={`v:${v}`} className="chip chip-removable active">{v}
+                <button type="button" className="x" onClick={() => onToggle('servers', v)} aria-label={`Remove server ${v}`}>×</button>
               </span>
             ))}
           </div>

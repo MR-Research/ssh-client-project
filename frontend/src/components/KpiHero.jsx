@@ -53,27 +53,13 @@ export default function KpiHero() {
   } else {
     const { d, last } = data;
     const ts = last && last.startedAt ? new Date(last.startedAt).toLocaleString() : '—';
-    const idTail = last && last.id ? last.id.slice(-13) : '';
     cards = [
-      {
-        label: 'Total Sites',
-        value: d.totalSites ?? (d.siteIdentifiers || []).length,
-        sub: `${(d.siteIdentifiers || []).length} site group(s) in servers.json`
-      },
-      {
-        label: 'Total Servers',
-        value: (d.availableServers || []).length,
-        sub: 'windows + linux across all sites'
-      },
-      {
-        label: 'Commands Available',
-        value: (d.availableCommands || []).length,
-        sub: (d.availableCommands || []).slice(0, 3).join(', ') || '—'
-      },
+      { label: 'Total Sites', value: d.totalSites ?? (d.siteIdentifiers || []).length },
+      { label: 'Total Servers', value: (d.availableServers || []).length },
+      { label: 'Commands Available', value: (d.availableCommands || []).length },
       {
         label: 'Last Run',
         value: ts,
-        sub: last ? `${idTail} · ${last.received}/${last.expected} servers` : 'none recorded yet',
         badge: last
           ? last.status === 'completed'
             ? ['OK', 'badge-ok']
@@ -95,7 +81,6 @@ export default function KpiHero() {
               {c.value}
               {c.badge && <span className={`badge rounded-pill ${c.badge[1]}`}>{c.badge[0]}</span>}
             </div>
-            {c.sub && <div className="kpi-sub">{c.sub}</div>}
           </div>
         </div>
       ))}

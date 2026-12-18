@@ -4,7 +4,8 @@
 //   • STORED runs — the pre-existing /runs hash-routed view (useRunHash,
 //     `GET /api/results/:id`): breadcrumb + mono run id + status badge,
 //     compact KPI card row (manifest counters + summarizeRows averages),
-//     GenericResultsTable card ABOVE the ChartHost card (R4 item 9 layout);
+//     Results Chart card (ChartHost) FIRST, Results Table card SECOND
+//     (R6-7 layout; previously table above chart);
 //     the "Results by command" selector filters BOTH panels — pinned mode
 //     shows one command's table + that command's per-field chart, unpinned
 //     mode ("All commands") shows the full table + the summary quartet
@@ -226,7 +227,6 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
         <div className="dash-card-head">
           <span className="dash-card-title">Run Detail</span>
           <span className="badge rounded-pill badge-neutral">IDLE</span>
-          <span className="dash-card-meta">follows the run console — in-page state only (no hash routing)</span>
         </div>
         <div className="px-3 pb-3">
           {listError
@@ -307,10 +307,10 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
   const chartRows = pinnedCmd ? tableRows : rows;
   // R4 item 9 — summary quartet from the existing manifest/sum values;
   // live runs have no `expected` (null → dropped from the donut).
-  // R5-3 — summaryQuartet now drops the non-pie keys, so `expected` falls
-  // out as an unknown key here: the donut plots received / succeeded /
-  // failed only; the KPI cards below intentionally KEEP Expected (a
-  // KPI/manifest concept — never a pie slice).
+  // R6-8 — summaryQuartet now drops every non-pie key (`received`,
+  // `expected`, junk): the donut plots SUCCEEDED / FAILED only and the
+  // center shows their plotted sum; the KPI cards below intentionally KEEP
+  // Expected/Received (KPI/manifest concepts — never pie slices).
   const summary = summaryQuartet({
     expected: isLive ? null : (m?.expected ?? sum.total),
     received: isLive ? sum.total : (m?.received ?? sum.total),
@@ -364,16 +364,18 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
           <span className="font-monospace small">{isLive ? 'live run' : isShare ? `${shareToken.slice(0, 8)}…${shareToken.slice(-4)}` : storedTarget}</span>
           <span className={`badge rounded-pill ${statusBadge[1]}`}>{statusBadge[0]}</span>
         </div>
-        <span className="dash-card-meta">
-          {isLive
-            ? 'live stream — progressive snapshots from the run console'
-            : isShare
-              ? 'public share view — token in the URL hash, no sign-in · GET /api/public/results/:token · read-only'
-              : <>
-                <a className="chip-link" href="/runs">Runs</a> / {storedTarget.slice(-14)}
-                {' · '}{dashboard ? 'most recent recorded run' : `GET /api/results/${storedTarget}`} · read-only
-              </>}
-        </span>
+        {/* R6-4: the stored-mode meta construct (Runs / <id> · … breadcrumb,
+            dashboard 'most recent' phrasing, trailing permission tag) is
+            removed; the span is dropped entirely when it would end up empty.
+            Live + share metas survive (share's trailing permission tag
+            stripped). */}
+        {(isLive || isShare) && (
+          <span className="dash-card-meta">
+            {isLive
+              ? 'live stream — progressive snapshots from the run console'
+              : 'public share view — token in the URL hash, no sign-in · GET /api/public/results/:token'}
+          </span>
+        )}
         {/* R4-c: stored mode only — the share action beside the meta line.
             (ShareButton renders nothing on 401/404/503; open-legacy mode
             answers 200 without a cookie, so it works in both auth states.) */}
@@ -381,10 +383,11 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
       </div>
 
       <div className="px-3 pb-3">
+        {/* R6-11/L-3: NO sign-in affordance in the public view — anonymous
+            recipients get no login links from the shared run. */}
         {isShare && (
           <div className="alert alert-secondary d-flex align-items-center" role="note">
             <span>Shared run — public view</span>
-            <a className="chip-link ms-auto" href="/login">Sign in</a>
           </div>
         )}
         {error && (
@@ -419,16 +422,44 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
               ))}
             </div>
 
-            {/* R4 item 9 — the Results Table card sits ABOVE the chart card,
-                and the "Results by command" selector is the UNIFIED filter:
+            {/* Chart row — R6-7: the Results Chart card renders FIRST (the
+                Results Table card moved below it); R4-a per-field
+                chart_type renderers + R4 item 9: unpinned → summary
+                quartet donut, pinned → per-field chart of the pinned
+                command (mode/summary props on ChartHost). The "Results by
+                command" selector (in the table card) is the UNIFIED filter:
                 ALL (unpinned) → full table + summary donut; PINNED → that
                 command's table rows + that command's per-field chart. */}
             <div className="dash-card mb-3">
               <div className="dash-card-head">
+                <span className="dash-card-title">Results Chart</span>
+                {/* R6-4: the head meta ('live console run · command: …' /
+                    '/run · command: … · summary view (all commands)') is
+                    removed — the card title carries identity. */}
+              </div>
+              <div className="px-3 pb-3">
+                <ChartHost
+                  key={isShare ? `share-field:${shareDefaultField || ''}` : undefined}
+                  rows={chartRows}
+                  commandName={activeCmd}
+                  commandCharts={cc}
+                  height={300}
+                  mode={chartMode}
+                  summary={summary}
+                  initialField={isShare ? (shareDefaultField || '') : ''}
+                />
+              </div>
+            </div>
+
+            {/* R4 item 9 — the Results Table card now sits BELOW the chart
+                card (R6-7); the "Results by command" selector is the
+                UNIFIED filter: ALL (unpinned) → full table + summary
+                donut; PINNED → that command's table rows + that
+                command's per-field chart. R6-4: the row-count/frozen-
+                snapshot meta span is removed (the table itself speaks). */}
+            <div className="dash-card mb-3">
+              <div className="dash-card-head">
                 <span className="dash-card-title">Results Table</span>
-                <span className="dash-card-meta">
-                  {tableRows.length} row(s){pinnedCmd ? ` of ${rows.length}` : ''} · {isLive ? 'live — updates as the stream delivers' : 'frozen snapshot from results.ndjson'}
-                </span>
               </div>
               <div className="d-flex align-items-center gap-2 px-3 pb-2">
                 <label className="small" htmlFor="rd-table-command" style={{ color: '#6c757d' }}>Results by command</label>
@@ -456,33 +487,6 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
               </div>
             </div>
 
-            {/* Chart row — R4-a per-field chart_type renderers + R4 item 9:
-                unpinned → summary quartet donut, pinned → per-field chart
-                of the pinned command (mode/summary props on ChartHost). */}
-            <div className="dash-card mb-3">
-              <div className="dash-card-head">
-                <span className="dash-card-title">Results Chart</span>
-                <span className="dash-card-meta">
-                  {isLive
-                    ? `live console run · command: ${activeCmd || '—'}`
-                    : `${m?.endpoint || ''} · command: ${activeCmd || '—'}`}
-                  {pinnedCmd ? '' : ' · summary view (all commands)'}
-                </span>
-              </div>
-              <div className="px-3 pb-3">
-                <ChartHost
-                  key={isShare ? `share-field:${shareDefaultField || ''}` : undefined}
-                  rows={chartRows}
-                  commandName={activeCmd}
-                  commandCharts={cc}
-                  height={300}
-                  mode={chartMode}
-                  summary={summary}
-                  initialField={isShare ? (shareDefaultField || '') : ''}
-                />
-              </div>
-            </div>
-
             {/* Map thumbnail of the included sites. Share (public) mode keeps
                 the card but renders the site list instead of the Leaflet
                 map: the map would fire discovery (401 for an anonymous
@@ -493,7 +497,9 @@ export default function RunDetail({ fallback = {}, runId = null, live: liveProp 
               <div className="dash-card">
                 <div className="dash-card-head">
                   <span className="dash-card-title">Sites in Run</span>
-                  <span className="dash-card-meta">{siteNames.join(', ')}</span>
+                  {/* R6-4: the chip/legend strip listing every site/OS value
+                      is removed; the widget keeps its title + real content
+                      (map / chips) below. */}
                 </div>
                 <div className="px-3 pb-3">
                   {isShare ? (

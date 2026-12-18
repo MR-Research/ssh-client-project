@@ -28,7 +28,6 @@ import siteCoords from '../data/site-coords.json';
         <div class="dash-card h-100">
           <div class="dash-card-head">
             <span class="dash-card-title">World Map — Site Locations</span>
-            <span class="dash-card-meta">pin = site · GPS from servers.json, fallback site-coords.json</span>
           </div>
           <div class="px-3 pb-3">
             <WorldMap client:only="react" fallback={siteCoords} height={400} />

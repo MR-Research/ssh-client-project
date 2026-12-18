@@ -67,10 +67,6 @@ export default function OsPie() {
     <div className="dash-card h-100">
       <div className="dash-card-head">
         <span className="dash-card-title">Servers by OS</span>
-        <span className="dash-card-meta">
-          {total} servers · {fromField ? 'from server OS field' : 'detected from server naming'}
-          {error ? ' · refresh failed, showing last known' : ''}
-        </span>
       </div>
       <div className="px-3 pb-3 w-100">
         {osEntries.length ? (

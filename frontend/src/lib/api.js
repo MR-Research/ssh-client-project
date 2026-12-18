@@ -87,6 +87,12 @@ export function discover() {
  *   { type: 'server', id, name }             → /sites/site/:id/servers/:name
  * Options: { commandName ('all' default), summarize (boolean), signal }
  * Returns { url, label } — label is UI-facing and states the quirk explicitly.
+ *
+ * ⚠ DEPRECATED SURFACE (R6-12 residual risk): `summarize` DEFAULTS TO true
+ * here — any future caller that omits it silently re-activates the
+ * server-side summarize endpoint the dashboard stopped using in Round 6.
+ * Zero call sites exist today; pass { summarize: false } explicitly if this
+ * export is ever wired up again (or flip the default when convenient).
  */
 export function runUrl(scope, { commandName = 'all', summarize = true } = {}) {
   let path;

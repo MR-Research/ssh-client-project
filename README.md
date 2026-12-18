@@ -230,11 +230,13 @@ The dashboard receives both the raw declaration and a fully-resolved
 declared). `npm run validate` preserves explicit per-field `chart_type`
 values when syncing from captured mocks.
 
-**Chart widget layout (Run Detail)**: the Results **table** card sits above
-the chart card, and the "Results by command" selector filters **both** panels
+**Chart widget layout (Run Detail)**: the Results **chart** card renders
+first and the **table** card sits below it (round 6), and the "Results by
+command" selector filters **both** panels
 — "All commands" (unpinned, live or stored) shows the full table plus a
-**summary donut** (Received / Succeeded / Failed) — Expected stays a KPI
-metric but is not a donut slice — while
+**summary donut** (Succeeded / Failed — round 6 dropped the Received
+slice; the plotted sum equals the received/expected count for complete
+runs) — Expected stays a KPI metric but is not a donut slice — while
 picking a command shows that command's table and its per-field chart.
 
 **`calendar`** renders a month-grid calendar instead of a plot: every
@@ -394,6 +396,10 @@ Each chunk envelope:
 
 ## Summarize Mode (`?summarize=true`)
 
+> **Deprecated (Round 6, R6-12):** the dashboard UI no longer sends
+> `summarize=true`; the parameter and `createSummarizeWriter` snapshot
+> format are kept server-side for backward compatibility only.
+
 Add `?summarize=true` to any execution endpoint to get **aggregated** results instead of one NDJSON line per server.
 
 **Grouping convention** — the outermost group is **command** (the command that produced the output), then nested per platform, then per source host. Each source machine is keyed by host under its platform, with `site` recorded as a property of the platform group, and the parsed output placed under `json_response`:
@@ -495,10 +501,16 @@ islands + Bootstrap 5.3 + ApexCharts + Leaflet) lives in `frontend/`:
 
 - **Main dashboard** (`/`): KPI hero, world map of sites (GPS from
   `servers.json` `site.lat`/`site.lon` + a fallback coord table), servers by
-  site, a **floating bottom-bar run console** (scope + command + summarize/raw
-  modes, live NDJSON streaming; collapsed strip shows status + Total ✓/✗
-  counters, expandable drawer holds the results table, activity log and
-  command/site/server selector filters), servers-by-OS donut next to Quick
+  site (round 6 removed the descriptive legends/sub-lines — site-group
+  counts, OS composition text, command listings, last-run id fragments,
+  quick-action explanatory lines, map pin-source and OS-meta lines — titles
+  and all functional content unchanged; a failed servers-by-site refresh now
+  surfaces as a small warning alert inside the card body), a **floating bottom-bar run console** (site + command + server
+  selection, live NDJSON streaming — runs always use the non-summarized
+  endpoint since round 6; collapsed strip shows status + Total ✓/✗
+  counters, expandable drawer holds the results table with a client-side
+  **Summarized/Raw view** toggle, activity log and command/site/server
+  selector filters), servers-by-OS donut next to Quick
   Actions (real `platform` field from servers.json), a unified Run Detail card
   (follows the live run, then promotes to the stored manifest) and recent runs
 - **Past runs** (`/runs`, detail via `/runs#run/<id>`): every client's runs

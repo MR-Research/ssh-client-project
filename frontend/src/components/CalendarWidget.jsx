@@ -22,6 +22,20 @@
 //     non-button chips / action-less rows; only upcoming entries carry the
 //     "Add to calendar" .ics export (title "Update password", lib/ics.js).
 //
+// R6-5 (height parity): the list column's scroll region has no fixed
+// maxHeight cap — it fills the column (flex-grow:1), and the .row columns
+// stretch to one shared height (the month-grid side sets it); `bodyH`
+// remains only as the grid's minHeight.
+// R6-6 (day-cell cap + click-to-filter): day cells keep minHeight:74 and
+// gain maxHeight:112 + overflow:hidden; a day with more chips than fit
+// shows its last visible slot as a non-interactive "+N more" marker. Cells
+// with ≥1 event are clickable/keyboard-focusable (role=button, Enter/Space)
+// and set dayFilter — the list then shows ONLY that day's events
+// (pipeline: navigator → dayFilter → list segment/site selects); the
+// active day renders an accent ring on the cell + a `day: YYYY-MM-DD ✕`
+// chip in the list header. The navigator Clear clears dayFilter too;
+// month navigation does NOT; re-clicking the same cell toggles it off.
+//
 // Colour coding mirrors the ops semantics used across the dashboard:
 //   future entries → primary blue · today → warning ring · past → danger.
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -62,6 +76,18 @@ const hhmm = epoch => {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 
+// R6-6 day-cell cap metrics: a chip row is 15px (10px font @ line-height 1.5)
+// + 4px mb-1 = 37px per slot (MEASURED in-browser: chip row 33px + margin —
+// the original 19px estimate was wrong and clipped the marker 34px below the
+// cap); the cell chrome is p-1 (8px) + 2×1px border + the 15px date row
+// (measured) = 25px. Slots that fit in the 112px cap:
+// floor((112 − 25) / 37) = 2 → a day with >2 events shows the first chip and
+// the last visible slot becomes the non-interactive "+N more" marker.
+const CELL_MAX_H = 112;
+const CHIP_SLOT_H = 37;
+const CELL_CHROME_H = 8 + 2 + 15;
+const DAY_FIT = Math.max(1, Math.floor((CELL_MAX_H - CELL_CHROME_H) / CHIP_SLOT_H));
+
 // item 3: chip/row identity — `site · label`; omit the site half when it is
 // empty (label always has a fallback, so both-empty degenerates to the label).
 const chipText = ev => (ev.site ? `${ev.site} · ${ev.label}` : ev.label);
@@ -97,6 +123,11 @@ export default function CalendarWidget({ rows = [], field = '', height = 300, di
   const [siteSel, setSiteSel] = useState('');
   const [nameSel, setNameSel] = useState('');
   const [highlight, setHighlight] = useState(null); // Set of event ids, or null
+  // R6-6: active day filter (a grid day key 'YYYY-MM-DD', or null). Set by
+  // clicking / Enter-Space on a cell that has ≥1 event; re-clicking the same
+  // cell toggles it off. Month navigation deliberately does NOT clear it;
+  // the navigator Clear and the list's `day:` chip ✕ do.
+  const [dayFilter, setDayFilter] = useState(null);
 
   // Distinct sorted non-empty row sites (only sites present in dated events —
   // undated rows never render, so they would offer an unmatchable option).
@@ -142,6 +173,14 @@ export default function CalendarWidget({ rows = [], field = '', height = 300, di
     [events, siteSel, effName]
   );
 
+  // R6-6: the list view is the day-filtered view — navigator → dayFilter →
+  // (list's own segment/site selects inside CalendarListView). The month
+  // grid keeps the navigator-filtered month as before.
+  const listEvents = useMemo(
+    () => (dayFilter ? filtered.filter(ev => dayKey(new Date(ev.epoch)) === dayFilter) : filtered),
+    [filtered, dayFilter]
+  );
+
   // Go: jump the month cursor to the earliest matching entry and highlight
   // the matches (accent ring on chip/row).
   const onGo = () => {
@@ -152,9 +191,10 @@ export default function CalendarWidget({ rows = [], field = '', height = 300, di
     }
     setHighlight(new Set(filtered.map(e => e.id)));
   };
-  // Clear: reset selects + highlight; the calendar KEEPS its current month
-  // (a "first event" chip remains available for re-anchoring).
-  const onClear = () => { setSiteSel(''); setNameSel(''); setHighlight(null); };
+  // Clear: reset selects + highlight + R6-6 day filter; the calendar KEEPS
+  // its current month (a "first event" chip remains available for
+  // re-anchoring).
+  const onClear = () => { setSiteSel(''); setNameSel(''); setHighlight(null); setDayFilter(null); };
 
   // First highlighted chip scrolls into view after Go (and after any reflow
   // the cursor jump causes).
@@ -248,10 +288,10 @@ export default function CalendarWidget({ rows = [], field = '', height = 300, di
         <button
           type="button"
           className="btn btn-outline-secondary btn-sm"
-          disabled={disabled || (!siteSel && !effName && !highlight)}
+          disabled={disabled || (!siteSel && !effName && !highlight && !dayFilter)}
           onClick={onClear}
           aria-label="Clear selection"
-          title="Reset the site/name selects and the highlight (keeps the current month)"
+          title="Reset the site/name selects, the highlight and the day filter (keeps the current month)"
         >
           Clear
         </button>
@@ -292,23 +332,50 @@ export default function CalendarWidget({ rows = [], field = '', height = 300, di
 
           {/* Day grid — CSS grid keeps chip flow simple; calendar is naturally
               taller than a fixed chart, so height flows around `height` as a min. */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 2, minHeight: bodyH }}>
+          <div data-testid="calendar-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 2, minHeight: bodyH }}>
             {cells.map(({ d, inMonth, key }) => {
               const isToday = dayKey(d) === dayKey(new Date());
               const dayEvents = byDay.get(key) || [];
               const anyPast = dayEvents.length > 0 && dayEvents[dayEvents.length - 1].epoch < today;
+              // R6-6: beyond DAY_FIT slots the cell caps at 112px — render
+              // the first DAY_FIT-1 chips, then a non-interactive "+N more"
+              // marker in the last visible slot (overflow:hidden clips the
+              // rest; the full day still shows in the list when the cell is
+              // selected).
+              const overflow = dayEvents.length > DAY_FIT;
+              const shown = overflow ? dayEvents.slice(0, DAY_FIT - 1) : dayEvents;
+              const moreN = overflow ? dayEvents.length - (DAY_FIT - 1) : 0;
+              // R6-6: cells with events are button-like (click OR Enter/
+              // Space toggles the day filter; re-click toggles off); empty
+              // cells stay inert.
+              const clickable = dayEvents.length > 0;
+              const toggleDay = () => setDayFilter(f => (f === key ? null : key));
               return (
                 <div
                   key={key}
                   className="border rounded p-1"
+                  data-cal-day={key}
+                  role={clickable ? 'button' : undefined}
+                  tabIndex={clickable && !disabled ? 0 : undefined}
+                  aria-pressed={clickable ? dayFilter === key : undefined}
+                  onClick={clickable ? toggleDay : undefined}
+                  onKeyDown={clickable ? e => {
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleDay(); }
+                  } : undefined}
                   style={{
                     minHeight: 74,
+                    maxHeight: CELL_MAX_H,
+                    overflow: 'hidden',
                     background: inMonth ? '#ffffff' : '#f8f9fa',
                     borderColor: isToday ? '#ffc107' : '#dee2e6',
                     borderWidth: isToday ? 2 : 1,
-                    opacity: inMonth ? 1 : 0.55
+                    opacity: inMonth ? 1 : 0.55,
+                    // R6-6 active-day ring — same accent language as the
+                    // navigator Go highlight (0 0 0 2px primary).
+                    boxShadow: dayFilter === key ? '0 0 0 2px #0d6efd' : undefined,
+                    cursor: clickable ? 'pointer' : 'default'
                   }}
-                  aria-label={`${key}${dayEvents.length ? `, ${dayEvents.length} scheduled entr${dayEvents.length === 1 ? 'y' : 'ies'}` : ''}`}
+                  aria-label={`${key}${dayEvents.length ? `, ${dayEvents.length} scheduled entr${dayEvents.length === 1 ? 'y' : 'ies'}` : ''}${clickable ? ' — activate to filter the list to this day' : ''}`}
                 >
                   <div className="d-flex justify-content-end">
                     <span style={{
@@ -316,7 +383,7 @@ export default function CalendarWidget({ rows = [], field = '', height = 300, di
                       color: isToday ? '#b06f00' : (inMonth ? '#495057' : '#adb5bd')
                     }}>{d.getDate()}</span>
                   </div>
-                  {dayEvents.map((ev, i) => {
+                  {shown.map((ev, i) => { // R6 reviewer H-1: the capped slice (NOT all dayEvents) — the '+N more' marker below is only reachable when the grid renders `shown`.
                     // Item 5: past ⇔ epoch < startOfToday() — past entries are
                     // view-only (muted chip, red dot, no 📅+, not clickable);
                     // upcoming entries keep the .ics "Add to calendar" action.
@@ -359,12 +426,32 @@ export default function CalendarWidget({ rows = [], field = '', height = 300, di
                         style={chipStyle}
                         data-cal-hl={hl ? '1' : undefined}
                         title={`${field}: ${fmt} — add "Update password" to your calendar (.ics)`}
-                        onClick={() => addEvent(ev)}
+                        // The chip's own action must not bubble into the
+                        // cell's day-filter toggle.
+                        onClick={e => { e.stopPropagation(); addEvent(ev); }}
                       >
                         {inner}
                       </button>
                     );
                   })}
+                  {moreN > 0 && (
+                    <div
+                      className="w-100 rounded px-1 mb-1"
+                      data-cal-more={moreN}
+                      aria-hidden="true"
+                      style={{
+                        fontSize: 10,
+                        lineHeight: 1.5,
+                        textAlign: 'center',
+                        color: '#6c757d',
+                        background: '#f1f3f5',
+                        pointerEvents: 'none'
+                      }}
+                      title={`${dayEvents.length} entries on ${key} — cell is height-capped; click the cell to list the full day`}
+                    >
+                      +{moreN} more
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -373,12 +460,13 @@ export default function CalendarWidget({ rows = [], field = '', height = 300, di
 
         <div className="col-12 col-xl-5 d-flex">
           <CalendarListView
-            events={filtered}
+            events={listEvents}
             today={today}
             disabled={disabled}
             onAdd={addEvent}
             highlight={highlight}
-            maxHeight={bodyH}
+            dayFilter={dayFilter}
+            onClearDay={() => setDayFilter(null)}
           />
         </div>
       </div>
