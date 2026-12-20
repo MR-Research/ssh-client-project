@@ -1,1 +1,0 @@
-{"success":false,"message":"commandName contains invalid characters (only letters, digits and underscore are allowed)","reason":"invalid_characters"}

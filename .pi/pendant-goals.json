@@ -1,7 +1,0 @@
-{
-  "enabled": true,
-  "subtaskDepth": 3,
-  "provider": "litellm",
-  "model": "/llm/models/Qwen3.8-27B",
-  "auditorProjectResources": true
-}
