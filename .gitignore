@@ -12,4 +12,11 @@ results/
 frontend/node_modules/
 frontend/dist/
 frontend/.astro/
+frontend/.vscode/
 results-test-tmp/
+scripts/bash/
+scripts/ps1/
+.devcontainer/
+.pendant/
+.pi/
+evidence/
